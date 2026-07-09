@@ -171,17 +171,18 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
 
   let pending = false;
   let db: any = null;
-  const getDb = async () => {
+  let stmt: any = null;
+  const getDb = () => {
     if (db) return db;
-    try {
-      const mod = await import("better-sqlite3");
-      const Database = (mod as any).default ?? mod;
-      const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
-      db = new Database(path, { readonly: true, fileMustExist: true });
-      return db;
-    } catch (e) {
-      throw new Error(`better-sqlite3 unavailable: ${String((e as Error)?.message ?? e)}`);
+    const Bun = (globalThis as any).Bun;
+    if (!Bun?.sqlite) {
+      throw new Error("bun:sqlite not available (not running under Bun)");
     }
+    const { Database } = Bun.sqlite;
+    const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
+    db = new Database(path, { readonly: true });
+    stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
+    return db;
   };
 
   const recomputeTokens = async () => {
@@ -196,9 +197,7 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
         return;
       }
       const conn = await getDb();
-      const rows = conn
-        .prepare("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC")
-        .all(sid) as Array<{ data: string }>;
+      const rows = stmt.all(sid) as Array<{ data: string }>;
       let input = 0;
       let output = 0;
       let count = 0;

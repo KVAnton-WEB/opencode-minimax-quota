@@ -183,20 +183,22 @@ const tui = async api => {
   };
   let pending = false;
   let db = null;
-  const getDb = async () => {
+  let stmt = null;
+  const getDb = () => {
     if (db) return db;
-    try {
-      const mod = await import("better-sqlite3");
-      const Database = mod.default ?? mod;
-      const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
-      db = new Database(path, {
-        readonly: true,
-        fileMustExist: true
-      });
-      return db;
-    } catch (e) {
-      throw new Error(`better-sqlite3 unavailable: ${String(e?.message ?? e)}`);
+    const Bun = globalThis.Bun;
+    if (!Bun?.sqlite) {
+      throw new Error("bun:sqlite not available (not running under Bun)");
     }
+    const {
+      Database
+    } = Bun.sqlite;
+    const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
+    db = new Database(path, {
+      readonly: true
+    });
+    stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
+    return db;
   };
   const recomputeTokens = async () => {
     if (pending) return;
@@ -213,7 +215,7 @@ const tui = async api => {
         return;
       }
       const conn = await getDb();
-      const rows = conn.prepare("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC").all(sid);
+      const rows = stmt.all(sid);
       let input = 0;
       let output = 0;
       let count = 0;
