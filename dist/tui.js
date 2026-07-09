@@ -11,6 +11,7 @@ import { createElement as _$createElement } from "@opentui/solid";
 import { Show, For, createSignal } from "solid-js";
 const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
 const CACHE_MS = 60_000;
+const PREFERRED_MODEL = "general";
 const EMPTY = {
   ok: false,
   fetchedAt: 0,
@@ -69,11 +70,13 @@ function parseQuota(json) {
       error: "unexpected response shape"
     };
   }
-  const models = list.map(entry => ({
+  const all = list.map(entry => ({
     modelName: String(entry?.model_name ?? "unknown"),
     fiveHour: buildWindow("current_interval", entry),
     weekly: buildWindow("current_weekly", entry)
   })).filter(m => m.fiveHour || m.weekly);
+  const preferred = all.find(m => m.modelName === PREFERRED_MODEL);
+  const models = preferred ? [preferred] : all.slice(0, 1);
   if (!models.length) {
     return {
       ...EMPTY,
@@ -135,9 +138,37 @@ function compactLine(s) {
     color: pickColor(w.remainingPercent)
   };
 }
+function fmtTokens(n) {
+  if (n < 1000) return String(n);
+  if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+function computeTokenStats(messages) {
+  if (!messages) return {
+    input: 0,
+    output: 0
+  };
+  let input = 0;
+  let output = 0;
+  for (const m of messages) {
+    const t = m?.info?.tokens;
+    if (!t) continue;
+    if (typeof t.input === "number") input += t.input;
+    if (typeof t.output === "number") output += t.output;
+  }
+  return {
+    input,
+    output
+  };
+}
 const tui = async api => {
   const [snapshot, setSnapshot] = createSignal(EMPTY);
   const [loading, setLoading] = createSignal(false);
+  const [tokens, setTokens] = createSignal({
+    input: 0,
+    output: 0
+  });
   const refresh = async () => {
     if (loading()) return;
     setLoading(true);
@@ -147,9 +178,25 @@ const tui = async api => {
       setLoading(false);
     }
   };
+  const recomputeTokens = () => {
+    const route = api.route.current;
+    const sid = route.name === "session" ? route.params?.sessionID : undefined;
+    if (!sid) {
+      setTokens({
+        input: 0,
+        output: 0
+      });
+      return;
+    }
+    const msgs = api.state.session.messages(sid);
+    setTokens(computeTokenStats(msgs));
+  };
   await refresh();
   const timer = setInterval(refresh, CACHE_MS);
   api.lifecycle.onDispose(() => clearInterval(timer));
+  api.event.on("message.updated", recomputeTokens);
+  api.event.on("message.removed", recomputeTokens);
+  api.event.on("session.updated", recomputeTokens);
   api.slots.register({
     order: 600,
     slots: {
@@ -170,26 +217,26 @@ const tui = async api => {
           },
           get fallback() {
             return (() => {
-              var _el$7 = _$createElement("box"),
-                _el$8 = _$createElement("text");
-              _$insertNode(_el$7, _el$8);
-              _$setProp(_el$7, "flexDirection", "column");
-              _$setProp(_el$8, "fg", "red");
-              _$insert(_el$8, () => snapshot().error ?? "failed");
-              _$insert(_el$7, _$createComponent(Show, {
+              var _el$12 = _$createElement("box"),
+                _el$13 = _$createElement("text");
+              _$insertNode(_el$12, _el$13);
+              _$setProp(_el$12, "flexDirection", "column");
+              _$setProp(_el$13, "fg", "red");
+              _$insert(_el$13, () => snapshot().error ?? "failed");
+              _$insert(_el$12, _$createComponent(Show, {
                 get when() {
                   return snapshot().fetchedAt > 0;
                 },
                 get children() {
-                  var _el$9 = _$createElement("text"),
-                    _el$0 = _$createTextNode(`tried `);
-                  _$insertNode(_el$9, _el$0);
-                  _$insert(_el$9, () => fmtAge(snapshot().fetchedAt), null);
-                  _$effect(_$p => _$setProp(_el$9, "fg", api.theme.current.textMuted, _$p));
-                  return _el$9;
+                  var _el$14 = _$createElement("text"),
+                    _el$15 = _$createTextNode(`tried `);
+                  _$insertNode(_el$14, _el$15);
+                  _$insert(_el$14, () => fmtAge(snapshot().fetchedAt), null);
+                  _$effect(_$p => _$setProp(_el$14, "fg", api.theme.current.textMuted, _$p));
+                  return _el$14;
                 }
               }), null);
-              return _el$7;
+              return _el$12;
             })();
           },
           get children() {
@@ -198,104 +245,132 @@ const tui = async api => {
                 return snapshot().models;
               },
               children: model => (() => {
-                var _el$1 = _$createElement("box"),
-                  _el$10 = _$createElement("text"),
-                  _el$11 = _$createElement("b");
-                _$insertNode(_el$1, _el$10);
-                _$setProp(_el$1, "flexDirection", "column");
-                _$setProp(_el$1, "gap", 0);
-                _$insertNode(_el$10, _el$11);
-                _$insert(_el$11, () => model.modelName);
-                _$insert(_el$1, _$createComponent(Show, {
+                var _el$16 = _$createElement("box"),
+                  _el$17 = _$createElement("text"),
+                  _el$18 = _$createElement("b");
+                _$insertNode(_el$16, _el$17);
+                _$setProp(_el$16, "flexDirection", "column");
+                _$setProp(_el$16, "gap", 0);
+                _$insertNode(_el$17, _el$18);
+                _$insert(_el$18, () => model.modelName);
+                _$insert(_el$16, _$createComponent(Show, {
                   get when() {
                     return model.fiveHour;
                   },
                   children: w => (() => {
-                    var _el$12 = _$createElement("box"),
-                      _el$13 = _$createElement("text"),
-                      _el$15 = _$createElement("text"),
-                      _el$16 = _$createTextNode(` `),
-                      _el$17 = _$createTextNode(`%`),
-                      _el$18 = _$createElement("text"),
-                      _el$19 = _$createTextNode(`reset in `);
-                    _$insertNode(_el$12, _el$13);
-                    _$insertNode(_el$12, _el$15);
-                    _$insertNode(_el$12, _el$18);
-                    _$setProp(_el$12, "flexDirection", "column");
-                    _$setProp(_el$12, "gap", 0);
-                    _$insertNode(_el$13, _$createTextNode(`5h`));
-                    _$insertNode(_el$15, _el$16);
-                    _$insertNode(_el$15, _el$17);
-                    _$insert(_el$15, () => progressBar(w().remainingPercent), _el$16);
-                    _$insert(_el$15, () => w().remainingPercent, _el$17);
-                    _$insertNode(_el$18, _el$19);
-                    _$insert(_el$18, () => fmtDuration(w().endTimeMs - Date.now()), null);
+                    var _el$19 = _$createElement("box"),
+                      _el$20 = _$createElement("text"),
+                      _el$22 = _$createElement("text"),
+                      _el$23 = _$createTextNode(` `),
+                      _el$24 = _$createTextNode(`%`),
+                      _el$25 = _$createElement("text"),
+                      _el$26 = _$createTextNode(`reset in `);
+                    _$insertNode(_el$19, _el$20);
+                    _$insertNode(_el$19, _el$22);
+                    _$insertNode(_el$19, _el$25);
+                    _$setProp(_el$19, "flexDirection", "column");
+                    _$setProp(_el$19, "gap", 0);
+                    _$insertNode(_el$20, _$createTextNode(`5h`));
+                    _$insertNode(_el$22, _el$23);
+                    _$insertNode(_el$22, _el$24);
+                    _$insert(_el$22, () => progressBar(w().remainingPercent), _el$23);
+                    _$insert(_el$22, () => w().remainingPercent, _el$24);
+                    _$insertNode(_el$25, _el$26);
+                    _$insert(_el$25, () => fmtDuration(w().endTimeMs - Date.now()), null);
                     _$effect(_p$ => {
-                      var _v$ = api.theme.current.textMuted,
-                        _v$2 = pickColor(w().remainingPercent),
-                        _v$3 = api.theme.current.textMuted;
-                      _v$ !== _p$.e && (_p$.e = _$setProp(_el$13, "fg", _v$, _p$.e));
-                      _v$2 !== _p$.t && (_p$.t = _$setProp(_el$15, "fg", _v$2, _p$.t));
-                      _v$3 !== _p$.a && (_p$.a = _$setProp(_el$18, "fg", _v$3, _p$.a));
+                      var _v$3 = api.theme.current.textMuted,
+                        _v$4 = pickColor(w().remainingPercent),
+                        _v$5 = api.theme.current.textMuted;
+                      _v$3 !== _p$.e && (_p$.e = _$setProp(_el$20, "fg", _v$3, _p$.e));
+                      _v$4 !== _p$.t && (_p$.t = _$setProp(_el$22, "fg", _v$4, _p$.t));
+                      _v$5 !== _p$.a && (_p$.a = _$setProp(_el$25, "fg", _v$5, _p$.a));
                       return _p$;
                     }, {
                       e: undefined,
                       t: undefined,
                       a: undefined
                     });
-                    return _el$12;
+                    return _el$19;
                   })()
                 }), null);
-                _$insert(_el$1, _$createComponent(Show, {
+                _$insert(_el$16, _$createComponent(Show, {
                   get when() {
                     return model.weekly;
                   },
                   children: w => (() => {
-                    var _el$20 = _$createElement("box"),
-                      _el$21 = _$createElement("text"),
-                      _el$23 = _$createElement("text"),
-                      _el$24 = _$createTextNode(` `),
-                      _el$25 = _$createTextNode(`%`),
-                      _el$26 = _$createElement("text"),
-                      _el$27 = _$createTextNode(`reset in `);
-                    _$insertNode(_el$20, _el$21);
-                    _$insertNode(_el$20, _el$23);
-                    _$insertNode(_el$20, _el$26);
-                    _$setProp(_el$20, "flexDirection", "column");
-                    _$setProp(_el$20, "gap", 0);
-                    _$insertNode(_el$21, _$createTextNode(`7d weekly`));
-                    _$insertNode(_el$23, _el$24);
-                    _$insertNode(_el$23, _el$25);
-                    _$insert(_el$23, () => progressBar(w().remainingPercent), _el$24);
-                    _$insert(_el$23, () => w().remainingPercent, _el$25);
-                    _$insertNode(_el$26, _el$27);
-                    _$insert(_el$26, () => fmtDuration(w().endTimeMs - Date.now()), null);
+                    var _el$27 = _$createElement("box"),
+                      _el$28 = _$createElement("text"),
+                      _el$30 = _$createElement("text"),
+                      _el$31 = _$createTextNode(` `),
+                      _el$32 = _$createTextNode(`%`),
+                      _el$33 = _$createElement("text"),
+                      _el$34 = _$createTextNode(`reset in `);
+                    _$insertNode(_el$27, _el$28);
+                    _$insertNode(_el$27, _el$30);
+                    _$insertNode(_el$27, _el$33);
+                    _$setProp(_el$27, "flexDirection", "column");
+                    _$setProp(_el$27, "gap", 0);
+                    _$insertNode(_el$28, _$createTextNode(`7d weekly`));
+                    _$insertNode(_el$30, _el$31);
+                    _$insertNode(_el$30, _el$32);
+                    _$insert(_el$30, () => progressBar(w().remainingPercent), _el$31);
+                    _$insert(_el$30, () => w().remainingPercent, _el$32);
+                    _$insertNode(_el$33, _el$34);
+                    _$insert(_el$33, () => fmtDuration(w().endTimeMs - Date.now()), null);
                     _$effect(_p$ => {
-                      var _v$4 = api.theme.current.textMuted,
-                        _v$5 = pickColor(w().remainingPercent),
-                        _v$6 = api.theme.current.textMuted;
-                      _v$4 !== _p$.e && (_p$.e = _$setProp(_el$21, "fg", _v$4, _p$.e));
-                      _v$5 !== _p$.t && (_p$.t = _$setProp(_el$23, "fg", _v$5, _p$.t));
-                      _v$6 !== _p$.a && (_p$.a = _$setProp(_el$26, "fg", _v$6, _p$.a));
+                      var _v$6 = api.theme.current.textMuted,
+                        _v$7 = pickColor(w().remainingPercent),
+                        _v$8 = api.theme.current.textMuted;
+                      _v$6 !== _p$.e && (_p$.e = _$setProp(_el$28, "fg", _v$6, _p$.e));
+                      _v$7 !== _p$.t && (_p$.t = _$setProp(_el$30, "fg", _v$7, _p$.t));
+                      _v$8 !== _p$.a && (_p$.a = _$setProp(_el$33, "fg", _v$8, _p$.a));
                       return _p$;
                     }, {
                       e: undefined,
                       t: undefined,
                       a: undefined
                     });
-                    return _el$20;
+                    return _el$27;
                   })()
                 }), null);
-                _$effect(_$p => _$setProp(_el$10, "fg", api.theme.current.textMuted, _$p));
-                return _el$1;
+                _$effect(_$p => _$setProp(_el$17, "fg", api.theme.current.textMuted, _$p));
+                return _el$16;
               })()
             }), (() => {
-              var _el$5 = _$createElement("text"),
-                _el$6 = _$createTextNode(`updated `);
+              var _el$5 = _$createElement("box"),
+                _el$6 = _$createElement("text"),
+                _el$7 = _$createElement("b"),
+                _el$9 = _$createElement("text"),
+                _el$0 = _$createTextNode(`↑ `),
+                _el$1 = _$createTextNode(` ↓ `);
               _$insertNode(_el$5, _el$6);
-              _$insert(_el$5, () => fmtAge(snapshot().fetchedAt), null);
-              _$effect(_$p => _$setProp(_el$5, "fg", api.theme.current.textMuted, _$p));
+              _$insertNode(_el$5, _el$9);
+              _$setProp(_el$5, "flexDirection", "column");
+              _$setProp(_el$5, "gap", 0);
+              _$insertNode(_el$6, _el$7);
+              _$insertNode(_el$7, _$createTextNode(`Session tokens`));
+              _$insertNode(_el$9, _el$0);
+              _$insertNode(_el$9, _el$1);
+              _$insert(_el$9, () => fmtTokens(tokens().input), _el$1);
+              _$insert(_el$9, () => fmtTokens(tokens().output), null);
+              _$effect(_p$ => {
+                var _v$ = api.theme.current.textMuted,
+                  _v$2 = api.theme.current.text;
+                _v$ !== _p$.e && (_p$.e = _$setProp(_el$6, "fg", _v$, _p$.e));
+                _v$2 !== _p$.t && (_p$.t = _$setProp(_el$9, "fg", _v$2, _p$.t));
+                return _p$;
+              }, {
+                e: undefined,
+                t: undefined
+              });
               return _el$5;
+            })(), (() => {
+              var _el$10 = _$createElement("text"),
+                _el$11 = _$createTextNode(`updated `);
+              _$insertNode(_el$10, _el$11);
+              _$insert(_el$10, () => fmtAge(snapshot().fetchedAt), null);
+              _$effect(_$p => _$setProp(_el$10, "fg", api.theme.current.textMuted, _$p));
+              return _el$10;
             })()];
           }
         }), null);
@@ -304,6 +379,7 @@ const tui = async api => {
       })(),
       session_prompt: props => {
         const line = compactLine(snapshot());
+        const t = tokens();
         return _$createComponent(api.ui.Prompt, {
           get sessionID() {
             return props.session_id;
@@ -323,14 +399,31 @@ const tui = async api => {
           },
           get right() {
             return (() => {
-              var _el$28 = _$createElement("box"),
-                _el$29 = _$createElement("text");
-              _$insertNode(_el$28, _el$29);
-              _$setProp(_el$28, "flexDirection", "row");
-              _$setProp(_el$28, "gap", 1);
-              _$insert(_el$29, () => line.text);
-              _$effect(_$p => _$setProp(_el$29, "fg", line.color, _$p));
-              return _el$28;
+              var _el$35 = _$createElement("box"),
+                _el$36 = _$createElement("text"),
+                _el$37 = _$createTextNode(`↑`),
+                _el$38 = _$createTextNode(` ↓`),
+                _el$39 = _$createElement("text");
+              _$insertNode(_el$35, _el$36);
+              _$insertNode(_el$35, _el$39);
+              _$setProp(_el$35, "flexDirection", "row");
+              _$setProp(_el$35, "gap", 2);
+              _$insertNode(_el$36, _el$37);
+              _$insertNode(_el$36, _el$38);
+              _$insert(_el$36, () => fmtTokens(t.input), _el$38);
+              _$insert(_el$36, () => fmtTokens(t.output), null);
+              _$insert(_el$39, () => line.text);
+              _$effect(_p$ => {
+                var _v$9 = api.theme.current.textMuted,
+                  _v$0 = line.color;
+                _v$9 !== _p$.e && (_p$.e = _$setProp(_el$36, "fg", _v$9, _p$.e));
+                _v$0 !== _p$.t && (_p$.t = _$setProp(_el$39, "fg", _v$0, _p$.t));
+                return _p$;
+              }, {
+                e: undefined,
+                t: undefined
+              });
+              return _el$35;
             })();
           }
         });
@@ -347,7 +440,9 @@ const tui = async api => {
       slashName: "quota-m",
       async run() {
         await refresh();
+        recomputeTokens();
         const s = snapshot();
+        const t = tokens();
         const out = [];
         out.push("MiniMax Coding Plan");
         out.push("─".repeat(32));
@@ -363,9 +458,10 @@ const tui = async api => {
               out.push(`    reset in ${fmtDuration(w.endTimeMs - Date.now())}  (${new Date(w.endTimeMs).toISOString()})`);
             }
           }
-          out.push("─".repeat(32));
-          out.push(`fetched: ${fmtAge(s.fetchedAt)}`);
         }
+        out.push("─".repeat(32));
+        out.push(`Session tokens: ↑ ${t.input}  ↓ ${t.output}`);
+        if (s.ok) out.push(`fetched: ${fmtAge(s.fetchedAt)}`);
         const text = out.join("\n");
         api.ui.toast({
           variant: s.ok ? "info" : "error",
@@ -377,22 +473,22 @@ const tui = async api => {
             onClose: () => api.ui.dialog.clear(),
             get children() {
               return (() => {
-                var _el$30 = _$createElement("box");
-                _$setProp(_el$30, "flexDirection", "column");
-                _$setProp(_el$30, "paddingLeft", 1);
-                _$setProp(_el$30, "paddingRight", 1);
-                _$insert(_el$30, _$createComponent(For, {
+                var _el$40 = _$createElement("box");
+                _$setProp(_el$40, "flexDirection", "column");
+                _$setProp(_el$40, "paddingLeft", 1);
+                _$setProp(_el$40, "paddingRight", 1);
+                _$insert(_el$40, _$createComponent(For, {
                   get each() {
                     return text.split("\n");
                   },
                   children: line => (() => {
-                    var _el$31 = _$createElement("text");
-                    _$insert(_el$31, line);
-                    _$effect(_$p => _$setProp(_el$31, "fg", api.theme.current.text, _$p));
-                    return _el$31;
+                    var _el$41 = _$createElement("text");
+                    _$insert(_el$41, line);
+                    _$effect(_$p => _$setProp(_el$41, "fg", api.theme.current.text, _$p));
+                    return _el$41;
                   })()
                 }));
-                return _el$30;
+                return _el$40;
               })();
             }
           });

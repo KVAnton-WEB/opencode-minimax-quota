@@ -4,6 +4,7 @@ import { Show, For, createSignal, onCleanup } from "solid-js";
 
 const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
 const CACHE_MS = 60_000;
+const PREFERRED_MODEL = "general";
 
 type Window = {
   label: string;
@@ -18,6 +19,11 @@ type ModelQuota = {
   modelName: string;
   fiveHour: Window | null;
   weekly: Window | null;
+};
+
+type TokenStats = {
+  input: number;
+  output: number;
 };
 
 type Snapshot = {
@@ -81,11 +87,13 @@ function parseQuota(json: any): Snapshot {
   if (!Array.isArray(list)) {
     return { ...EMPTY, error: "unexpected response shape" };
   }
-  const models: ModelQuota[] = list.map((entry: any) => ({
+  const all: ModelQuota[] = list.map((entry: any) => ({
     modelName: String(entry?.model_name ?? "unknown"),
     fiveHour: buildWindow("current_interval", entry),
     weekly: buildWindow("current_weekly", entry),
   })).filter((m: ModelQuota) => m.fiveHour || m.weekly);
+  const preferred = all.find((m) => m.modelName === PREFERRED_MODEL);
+  const models = preferred ? [preferred] : all.slice(0, 1);
   if (!models.length) {
     return { ...EMPTY, error: "no quota windows in response" };
   }
@@ -123,9 +131,30 @@ function compactLine(s: Snapshot): { text: string; color: string } {
   return { text: `quota ${w.remainingPercent}%`, color: pickColor(w.remainingPercent) };
 }
 
+function fmtTokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+function computeTokenStats(messages: any[] | undefined): TokenStats {
+  if (!messages) return { input: 0, output: 0 };
+  let input = 0;
+  let output = 0;
+  for (const m of messages) {
+    const t = m?.info?.tokens;
+    if (!t) continue;
+    if (typeof t.input === "number") input += t.input;
+    if (typeof t.output === "number") output += t.output;
+  }
+  return { input, output };
+}
+
 const tui: TuiPlugin = async (api: TuiPluginApi) => {
   const [snapshot, setSnapshot] = createSignal<Snapshot>(EMPTY);
   const [loading, setLoading] = createSignal(false);
+  const [tokens, setTokens] = createSignal<TokenStats>({ input: 0, output: 0 });
 
   const refresh = async () => {
     if (loading()) return;
@@ -137,9 +166,24 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
     }
   };
 
+  const recomputeTokens = () => {
+    const route = api.route.current;
+    const sid = route.name === "session" ? (route.params as any)?.sessionID : undefined;
+    if (!sid) {
+      setTokens({ input: 0, output: 0 });
+      return;
+    }
+    const msgs = (api.state.session.messages as any)(sid);
+    setTokens(computeTokenStats(msgs));
+  };
+
   await refresh();
   const timer = setInterval(refresh, CACHE_MS);
   api.lifecycle.onDispose(() => clearInterval(timer));
+
+  api.event.on("message.updated", recomputeTokens);
+  api.event.on("message.removed", recomputeTokens);
+  api.event.on("session.updated", recomputeTokens);
 
   api.slots.register({
     order: 600,
@@ -197,6 +241,14 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
                 </box>
               )}
             </For>
+            <box flexDirection="column" gap={0}>
+              <text fg={api.theme.current.textMuted}>
+                <b>Session tokens</b>
+              </text>
+              <text fg={api.theme.current.text}>
+                ↑ {fmtTokens(tokens().input)}  ↓ {fmtTokens(tokens().output)}
+              </text>
+            </box>
             <text fg={api.theme.current.textMuted}>updated {fmtAge(snapshot().fetchedAt)}</text>
           </Show>
         </box>
@@ -204,6 +256,7 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
 
       session_prompt: (props): any => {
         const line = compactLine(snapshot());
+        const t = tokens();
         return (
           <api.ui.Prompt
             sessionID={props.session_id}
@@ -212,7 +265,10 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
             onSubmit={props.on_submit}
             ref={props.ref}
             right={
-              <box flexDirection="row" gap={1}>
+              <box flexDirection="row" gap={2}>
+                <text fg={api.theme.current.textMuted}>
+                  ↑{fmtTokens(t.input)} ↓{fmtTokens(t.output)}
+                </text>
                 <text fg={line.color}>{line.text}</text>
               </box>
             }
@@ -233,7 +289,9 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
         slashName: "quota-m",
         async run() {
           await refresh();
+          recomputeTokens();
           const s = snapshot();
+          const t = tokens();
           const out: string[] = [];
           out.push("MiniMax Coding Plan");
           out.push("─".repeat(32));
@@ -249,9 +307,10 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
                 out.push(`    reset in ${fmtDuration(w.endTimeMs - Date.now())}  (${new Date(w.endTimeMs).toISOString()})`);
               }
             }
-            out.push("─".repeat(32));
-            out.push(`fetched: ${fmtAge(s.fetchedAt)}`);
           }
+          out.push("─".repeat(32));
+          out.push(`Session tokens: ↑ ${t.input}  ↓ ${t.output}`);
+          if (s.ok) out.push(`fetched: ${fmtAge(s.fetchedAt)}`);
           const text = out.join("\n");
           api.ui.toast({ variant: s.ok ? "info" : "error", message: text });
           if (api.ui.dialog.open) {

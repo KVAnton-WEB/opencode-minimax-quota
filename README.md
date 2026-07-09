@@ -28,13 +28,14 @@ npm run build
 
 ## What it shows
 
-- **Sidebar** (`sidebar_content`, order 600): per-model quota for the
-  `general` model — 5h and 7d weekly windows with progress bars,
-  remaining percent, and time until reset.
-- **Compact line** (`session_prompt.right`): short `quota N%` badge
+- **Sidebar** (`sidebar_content`, order 600): quota for the `general`
+  model — 5h and 7d weekly windows with progress bars, remaining
+  percent, time until reset, plus current session token counts
+  (input ↑ / output ↓).
+- **Compact line** (`session_prompt.right`): `↑N ↓M  quota N%` badge
   colored green / yellow / red by remaining percent.
-- **`/quota-m`** slash command: detailed quota snapshot in a toast /
-  dialog.
+- **`/quota-m`** slash command: detailed quota snapshot + session
+  tokens in a toast / dialog.
 
 ## API
 
