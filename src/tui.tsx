@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import type { TuiPlugin, TuiPluginApi, TuiPluginModule } from "@opencode-ai/plugin/tui";
 import { Show, For, createSignal, onCleanup } from "solid-js";
-import { Database } from "bun:sqlite";
 
 const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
 const CACHE_MS = 60_000;
@@ -158,7 +157,6 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
   const [snapshot, setSnapshot] = createSignal<Snapshot>(EMPTY);
   const [loading, setLoading] = createSignal(false);
   const [tokens, setTokens] = createSignal<TokenStats>({ input: 0, output: 0 });
-  const [debug, setDebug] = createSignal<string>("");
 
   const refresh = async () => {
     if (loading()) return;
@@ -171,17 +169,7 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
   };
 
   let pending = false;
-  let db: any = null;
-  let stmt: any = null;
-  const getDb = () => {
-    if (db) return db;
-    const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
-    db = new Database(path, { readonly: true });
-    stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
-    return db;
-  };
-
-  const recomputeTokens = async () => {
+  const recomputeTokens = () => {
     if (pending) return;
     pending = true;
     try {
@@ -189,33 +177,10 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
       const sid = route.name === "session" ? (route.params as any)?.sessionID : undefined;
       if (!sid) {
         setTokens({ input: 0, output: 0 });
-        setDebug(`route=${route.name} sid=<none>`);
         return;
       }
-      const conn = getDb();
-      const rows = stmt.all(sid) as Array<{ data: string }>;
-      let input = 0;
-      let output = 0;
-      let count = 0;
-      let lastTokens: any = null;
-      for (const r of rows) {
-        try {
-          const parsed = typeof r.data === "string" ? JSON.parse(r.data) : r.data;
-          const t = parsed?.tokens;
-          if (t) {
-            count++;
-            input += t.input || 0;
-            output += t.output || 0;
-            lastTokens = t;
-          }
-        } catch {}
-      }
-      setTokens({ input, output });
-      setDebug(
-        `route=${route.name} sid=${sid.slice(-6)} db-rows=${rows.length} with-tokens=${count} last=${JSON.stringify(lastTokens)?.slice(0, 60)}`
-      );
-    } catch (e) {
-      setDebug(`error: ${String((e as Error)?.message ?? e)}`);
+      const messages = api.state.session.messages(sid);
+      setTokens(computeTokenStats(messages as any));
     } finally {
       pending = false;
     }
@@ -234,6 +199,7 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
   api.event.on("message.part.updated", recomputeTokens);
   api.event.on("session.idle", recomputeTokens);
   api.event.on("session.status", recomputeTokens);
+  api.event.on("route.changed", recomputeTokens);
 
   api.slots.register({
     order: 600,
@@ -299,9 +265,6 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
                 ↑ {fmtTokens(tokens().input)}  ↓ {fmtTokens(tokens().output)}
               </text>
             </box>
-            <Show when={debug()}>
-              <text fg={api.theme.current.textMuted}>{debug()}</text>
-            </Show>
             <text fg={api.theme.current.textMuted}>updated {fmtAge(snapshot().fetchedAt)}</text>
           </Show>
         </box>
