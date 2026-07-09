@@ -60,3 +60,37 @@ Response shape (per model):
   "base_resp": { "status_code": 0, "status_msg": "success" }
 }
 ```
+
+## References
+
+Docs that helped build this plugin:
+
+- **[TUI plugins spec](https://github.com/anomalyco/opencode/blob/dev/packages/opencode/specs/tui-plugins.md)**
+  The authoritative technical reference for the current TUI plugin
+  system. Key takeaways used here:
+  - TUI plugin config lives in `tui.json` (not `opencode.json`).
+  - File/path plugins must export a non-empty `id` and must not export
+    `server`.
+  - `session_prompt` is a `replace` slot — render `<api.ui.Prompt />`
+    inside it with the original props plus `right={...}` to add the
+    quota badge without losing the input.
+  - `sidebar_content` is a default (multi) slot — pick `order: 600`
+    to render after built-in sidebar plugins
+    (context 100, mcp 200, lsp 300, todo 400, files 500).
+  - `api.state.session.messages(sessionID)` is a reactive getter used
+    here for live session token counts.
+  - `engines.opencode` semver range skips the plugin with a warning
+    when incompatible.
+
+- **[Plugins docs](https://opencode.ai/docs/plugins/)**
+  Covers server-side plugins (events, tools, permissions). Useful for
+  the mental model of plugin loading order and `package.json` deps,
+  but does **not** document TUI slots / `api.ui` / `api.slots` —
+  those come from the spec above.
+
+- **`@opencode-ai/plugin/tui` type declarations**
+  The TypeScript types in
+  `node_modules/@opencode-ai/plugin/dist/tui.d.ts` are the source of
+  truth for the runtime API (`TuiPluginApi`, `TuiPluginModule`,
+  `TuiHostSlotMap`, etc.). Read them directly when the docs and the
+  spec are silent.
