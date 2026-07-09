@@ -184,21 +184,29 @@ const tui = async api => {
   let pending = false;
   let db = null;
   let stmt = null;
+  const runtimeInfo = {
+    versions: {
+      ...process.versions
+    },
+    hasBunGlobal: typeof globalThis.Bun !== "undefined",
+    bunSqliteType: typeof globalThis.Bun?.sqlite,
+    nodeSqlite: typeof globalThis.require === "function"
+  };
   const getDb = () => {
     if (db) return db;
     const Bun = globalThis.Bun;
-    if (!Bun?.sqlite) {
-      throw new Error("bun:sqlite not available (not running under Bun)");
+    if (Bun?.sqlite) {
+      const {
+        Database
+      } = Bun.sqlite;
+      const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
+      db = new Database(path, {
+        readonly: true
+      });
+      stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
+      return db;
     }
-    const {
-      Database
-    } = Bun.sqlite;
-    const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
-    db = new Database(path, {
-      readonly: true
-    });
-    stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
-    return db;
+    throw new Error(`bun:sqlite unavailable. runtime=${JSON.stringify(runtimeInfo)}`);
   };
   const recomputeTokens = async () => {
     if (pending) return;

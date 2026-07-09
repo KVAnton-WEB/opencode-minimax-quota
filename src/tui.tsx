@@ -172,17 +172,26 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
   let pending = false;
   let db: any = null;
   let stmt: any = null;
+  const runtimeInfo = {
+    versions: { ...(process.versions as any) },
+    hasBunGlobal: typeof (globalThis as any).Bun !== "undefined",
+    bunSqliteType: typeof (globalThis as any).Bun?.sqlite,
+    nodeSqlite: typeof (globalThis as any).require === "function",
+  };
+
   const getDb = () => {
     if (db) return db;
     const Bun = (globalThis as any).Bun;
-    if (!Bun?.sqlite) {
-      throw new Error("bun:sqlite not available (not running under Bun)");
+    if (Bun?.sqlite) {
+      const { Database } = Bun.sqlite;
+      const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
+      db = new Database(path, { readonly: true });
+      stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
+      return db;
     }
-    const { Database } = Bun.sqlite;
-    const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
-    db = new Database(path, { readonly: true });
-    stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
-    return db;
+    throw new Error(
+      `bun:sqlite unavailable. runtime=${JSON.stringify(runtimeInfo)}`
+    );
   };
 
   const recomputeTokens = async () => {
