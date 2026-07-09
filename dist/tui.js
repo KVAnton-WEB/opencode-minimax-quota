@@ -182,6 +182,22 @@ const tui = async api => {
     }
   };
   let pending = false;
+  let db = null;
+  const getDb = async () => {
+    if (db) return db;
+    try {
+      const mod = await import("better-sqlite3");
+      const Database = mod.default ?? mod;
+      const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
+      db = new Database(path, {
+        readonly: true,
+        fileMustExist: true
+      });
+      return db;
+    } catch (e) {
+      throw new Error(`better-sqlite3 unavailable: ${String(e?.message ?? e)}`);
+    }
+  };
   const recomputeTokens = async () => {
     if (pending) return;
     pending = true;
@@ -196,20 +212,29 @@ const tui = async api => {
         setDebug(`route=${route.name} sid=<none>`);
         return;
       }
-      const res = await api.client.session.messages({
-        path: {
-          id: sid
-        }
+      const conn = await getDb();
+      const rows = conn.prepare("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC").all(sid);
+      let input = 0;
+      let output = 0;
+      let count = 0;
+      let lastTokens = null;
+      for (const r of rows) {
+        try {
+          const parsed = typeof r.data === "string" ? JSON.parse(r.data) : r.data;
+          const t = parsed?.tokens;
+          if (t) {
+            count++;
+            input += t.input || 0;
+            output += t.output || 0;
+            lastTokens = t;
+          }
+        } catch {}
+      }
+      setTokens({
+        input,
+        output
       });
-      const data = res?.data;
-      const err = res?.error;
-      const resp = res?.response;
-      const errStr = err ? typeof err === "string" ? err : JSON.stringify(err)?.slice(0, 120) : "no";
-      const respStr = resp ? typeof resp === "object" ? `obj[${Object.keys(resp).join(",")}]` : typeof resp : "no";
-      const list = Array.isArray(data) ? data : [];
-      const sample = list[0];
-      setDebug(`route=${route.name} sid=${sid.slice(-6)} ` + `data=${Array.isArray(data) ? `array[${data.length}]` : typeof data} ` + `err=${errStr} ` + `resp=${respStr}` + (sample ? ` sample=${Object.keys(sample).slice(0, 5).join(",")}` + ` tokens=${JSON.stringify(sample.tokens ?? sample.info?.tokens ?? null)?.slice(0, 60)}` : ""));
-      setTokens(computeTokenStats(list));
+      setDebug(`route=${route.name} sid=${sid.slice(-6)} db-rows=${rows.length} with-tokens=${count} last=${JSON.stringify(lastTokens)?.slice(0, 60)}`);
     } catch (e) {
       setDebug(`error: ${String(e?.message ?? e)}`);
     } finally {
