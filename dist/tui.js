@@ -201,10 +201,14 @@ const tui = async api => {
           id: sid
         }
       });
-      const list = res?.data ?? res ?? [];
-      const sample = Array.isArray(list) ? list[0] : undefined;
-      setDebug(`route=${route.name} sid=${sid.slice(-6)} msgs=${Array.isArray(list) ? list.length : -1}` + (sample ? ` keys=${Object.keys(sample).slice(0, 4).join(",")}` + ` tokens=${JSON.stringify(sample.tokens ?? sample.info?.tokens ?? null)?.slice(0, 80)}` : ""));
-      setTokens(computeTokenStats(Array.isArray(list) ? list : []));
+      const t = typeof res;
+      const keys = res && typeof res === "object" ? Object.keys(res).join(",") : "";
+      const inner = res?.data ?? res;
+      const innerType = inner === null ? "null" : Array.isArray(inner) ? "array" : typeof inner;
+      const list = Array.isArray(inner) ? inner : [];
+      const sample = list[0];
+      setDebug(`route=${route.name} sid=${sid.slice(-6)} res=${t}[${keys}] inner=${innerType}[${Array.isArray(inner) ? inner.length : "n/a"}]` + (sample ? ` sample=${Object.keys(sample).slice(0, 5).join(",")}` + ` tokens=${JSON.stringify(sample.tokens ?? sample.info?.tokens ?? null)?.slice(0, 60)}` : ""));
+      setTokens(computeTokenStats(list));
     } catch (e) {
       setDebug(`error: ${String(e?.message ?? e)}`);
     } finally {
