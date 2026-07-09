@@ -143,7 +143,9 @@ function computeTokenStats(messages: any[] | undefined): TokenStats {
   let input = 0;
   let output = 0;
   for (const m of messages) {
-    const t = m?.info?.tokens;
+    // SDK returns flat { id, sessionID, role, tokens, ... }; older API
+    // may wrap as { info: { ... }, parts: [...] } — accept both.
+    const t = m?.tokens ?? m?.info?.tokens;
     if (!t) continue;
     if (typeof t.input === "number") input += t.input;
     if (typeof t.output === "number") output += t.output;
@@ -166,24 +168,44 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
     }
   };
 
-  const recomputeTokens = () => {
+  const log = (...args: unknown[]) => {
+    console.error("[minimax-quota]", ...args);
+  };
+
+  const recomputeTokens = async () => {
     const route = api.route.current;
     const sid = route.name === "session" ? (route.params as any)?.sessionID : undefined;
+    log("recomputeTokens route=", JSON.stringify(route), "sid=", sid);
     if (!sid) {
       setTokens({ input: 0, output: 0 });
       return;
     }
-    const msgs = (api.state.session.messages as any)(sid);
-    setTokens(computeTokenStats(msgs));
+    try {
+      const res = await api.client.session.messages({ path: { id: sid } });
+      const list = (res as any)?.data ?? (res as any) ?? [];
+      log("messages result type=", typeof res, "isArray=", Array.isArray(list), "len=", Array.isArray(list) ? list.length : -1);
+      if (Array.isArray(list) && list.length) {
+        log("first msg keys=", Object.keys(list[0] || {}).join(","));
+        log("first info keys=", Object.keys(list[0]?.info || {}).join(","));
+        log("first tokens=", JSON.stringify(list[0]?.info?.tokens));
+      }
+      setTokens(computeTokenStats(Array.isArray(list) ? list : []));
+    } catch (e) {
+      log("recomputeTokens ERROR", String((e as Error)?.message ?? e));
+    }
   };
 
   await refresh();
+  await recomputeTokens();
   const timer = setInterval(refresh, CACHE_MS);
   api.lifecycle.onDispose(() => clearInterval(timer));
 
-  api.event.on("message.updated", recomputeTokens);
-  api.event.on("message.removed", recomputeTokens);
-  api.event.on("session.updated", recomputeTokens);
+  api.event.on("message.updated", () => log("event: message.updated"));
+  api.event.on("message.removed", () => log("event: message.removed"));
+  api.event.on("session.updated", () => log("event: session.updated"));
+  api.event.on("message.part.updated", () => log("event: message.part.updated"));
+  api.event.on("session.idle", () => { log("event: session.idle"); recomputeTokens(); });
+  api.event.on("session.status", () => { log("event: session.status"); recomputeTokens(); });
 
   api.slots.register({
     order: 600,
