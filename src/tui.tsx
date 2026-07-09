@@ -157,6 +157,7 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
   const [snapshot, setSnapshot] = createSignal<Snapshot>(EMPTY);
   const [loading, setLoading] = createSignal(false);
   const [tokens, setTokens] = createSignal<TokenStats>({ input: 0, output: 0 });
+  const [debug, setDebug] = createSignal<string>("");
 
   const refresh = async () => {
     if (loading()) return;
@@ -168,44 +169,49 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
     }
   };
 
-  const log = (...args: unknown[]) => {
-    console.error("[minimax-quota]", ...args);
-  };
-
+  let pending = false;
   const recomputeTokens = async () => {
-    const route = api.route.current;
-    const sid = route.name === "session" ? (route.params as any)?.sessionID : undefined;
-    log("recomputeTokens route=", JSON.stringify(route), "sid=", sid);
-    if (!sid) {
-      setTokens({ input: 0, output: 0 });
-      return;
-    }
+    if (pending) return;
+    pending = true;
     try {
+      const route = api.route.current;
+      const sid = route.name === "session" ? (route.params as any)?.sessionID : undefined;
+      if (!sid) {
+        setTokens({ input: 0, output: 0 });
+        setDebug(`route=${route.name} sid=<none>`);
+        return;
+      }
       const res = await api.client.session.messages({ path: { id: sid } });
       const list = (res as any)?.data ?? (res as any) ?? [];
-      log("messages result type=", typeof res, "isArray=", Array.isArray(list), "len=", Array.isArray(list) ? list.length : -1);
-      if (Array.isArray(list) && list.length) {
-        log("first msg keys=", Object.keys(list[0] || {}).join(","));
-        log("first info keys=", Object.keys(list[0]?.info || {}).join(","));
-        log("first tokens=", JSON.stringify(list[0]?.info?.tokens));
-      }
+      const sample = Array.isArray(list) ? list[0] : undefined;
+      setDebug(
+        `route=${route.name} sid=${sid.slice(-6)} msgs=${Array.isArray(list) ? list.length : -1}` +
+          (sample
+            ? ` keys=${Object.keys(sample).slice(0, 4).join(",")}` +
+              ` tokens=${JSON.stringify(sample.tokens ?? sample.info?.tokens ?? null)?.slice(0, 80)}`
+            : "")
+      );
       setTokens(computeTokenStats(Array.isArray(list) ? list : []));
     } catch (e) {
-      log("recomputeTokens ERROR", String((e as Error)?.message ?? e));
+      setDebug(`error: ${String((e as Error)?.message ?? e)}`);
+    } finally {
+      pending = false;
     }
   };
 
   await refresh();
-  await recomputeTokens();
-  const timer = setInterval(refresh, CACHE_MS);
+  recomputeTokens();
+  const timer = setInterval(() => {
+    refresh();
+    recomputeTokens();
+  }, CACHE_MS);
   api.lifecycle.onDispose(() => clearInterval(timer));
 
-  api.event.on("message.updated", () => log("event: message.updated"));
-  api.event.on("message.removed", () => log("event: message.removed"));
-  api.event.on("session.updated", () => log("event: session.updated"));
-  api.event.on("message.part.updated", () => log("event: message.part.updated"));
-  api.event.on("session.idle", () => { log("event: session.idle"); recomputeTokens(); });
-  api.event.on("session.status", () => { log("event: session.status"); recomputeTokens(); });
+  api.event.on("message.updated", recomputeTokens);
+  api.event.on("message.removed", recomputeTokens);
+  api.event.on("message.part.updated", recomputeTokens);
+  api.event.on("session.idle", recomputeTokens);
+  api.event.on("session.status", recomputeTokens);
 
   api.slots.register({
     order: 600,
@@ -271,6 +277,9 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
                 ↑ {fmtTokens(tokens().input)}  ↓ {fmtTokens(tokens().output)}
               </text>
             </box>
+            <Show when={debug()}>
+              <text fg={api.theme.current.textMuted}>{debug()}</text>
+            </Show>
             <text fg={api.theme.current.textMuted}>updated {fmtAge(snapshot().fetchedAt)}</text>
           </Show>
         </box>
