@@ -1,0 +1,283 @@
+/** @jsxImportSource @opentui/solid */
+import type { TuiPlugin, TuiPluginApi, TuiPluginModule } from "@opencode-ai/plugin/tui";
+import { Show, For, createSignal, onCleanup } from "solid-js";
+
+const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
+const CACHE_MS = 60_000;
+
+type Window = {
+  label: string;
+  remainingPercent: number;
+  totalCount: number;
+  usageCount: number;
+  endTimeMs: number;
+  startTimeMs: number;
+};
+
+type ModelQuota = {
+  modelName: string;
+  fiveHour: Window | null;
+  weekly: Window | null;
+};
+
+type Snapshot = {
+  ok: boolean;
+  fetchedAt: number;
+  models: ModelQuota[];
+  error?: string;
+};
+
+const EMPTY: Snapshot = { ok: false, fetchedAt: 0, models: [] };
+
+function fmtDuration(ms: number): string {
+  if (ms <= 0) return "now";
+  const sec = Math.floor(ms / 1000);
+  const days = Math.floor(sec / 86400);
+  const hours = Math.floor((sec % 86400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
+function fmtAge(ts: number): string {
+  if (!ts) return "—";
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+  return `${Math.floor(sec / 3600)}h ago`;
+}
+
+function pickColor(p: number): string {
+  if (p >= 50) return "green";
+  if (p >= 20) return "yellow";
+  return "red";
+}
+
+function progressBar(p: number, width = 16): string {
+  const filled = Math.max(0, Math.min(width, Math.round((p / 100) * width)));
+  return "█".repeat(filled) + "░".repeat(width - filled);
+}
+
+function buildWindow(prefix: "current_interval" | "current_weekly", entry: any): Window | null {
+  const pct = num(entry[`${prefix}_remaining_percent`]);
+  if (pct === undefined) return null;
+  return {
+    label: prefix === "current_interval" ? "5h" : "7d",
+    remainingPercent: pct,
+    totalCount: num(entry[`${prefix}_total_count`]) ?? 0,
+    usageCount: num(entry[`${prefix}_usage_count`]) ?? 0,
+    endTimeMs: num(entry[prefix === "current_interval" ? "end_time" : "weekly_end_time"]) ?? 0,
+    startTimeMs: num(entry[prefix === "current_interval" ? "start_time" : "weekly_start_time"]) ?? 0,
+  };
+}
+
+function parseQuota(json: any): Snapshot {
+  const baseResp = json?.base_resp;
+  if (baseResp && baseResp.status_code !== undefined && baseResp.status_code !== 0) {
+    return { ...EMPTY, error: baseResp.status_msg || `code ${baseResp.status_code}` };
+  }
+  const list = json?.model_remains ?? json?.data ?? json?.result;
+  if (!Array.isArray(list)) {
+    return { ...EMPTY, error: "unexpected response shape" };
+  }
+  const models: ModelQuota[] = list.map((entry: any) => ({
+    modelName: String(entry?.model_name ?? "unknown"),
+    fiveHour: buildWindow("current_interval", entry),
+    weekly: buildWindow("current_weekly", entry),
+  })).filter((m: ModelQuota) => m.fiveHour || m.weekly);
+  if (!models.length) {
+    return { ...EMPTY, error: "no quota windows in response" };
+  }
+  return { ok: true, fetchedAt: Date.now(), models };
+}
+
+function num(x: unknown): number | undefined {
+  if (typeof x === "number" && Number.isFinite(x)) return x;
+  if (typeof x === "string") {
+    const n = Number(x);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+async function fetchQuota(): Promise<Snapshot> {
+  const key = process.env.MINIMAX_CODING_PLAN_API_KEY;
+  if (!key) return { ...EMPTY, error: "MINIMAX_CODING_PLAN_API_KEY not set" };
+  try {
+    const res = await fetch(ENDPOINT, {
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    });
+    if (!res.ok) return { ...EMPTY, error: `HTTP ${res.status}` };
+    return parseQuota(await res.json());
+  } catch (e) {
+    return { ...EMPTY, error: String((e as Error)?.message ?? e) };
+  }
+}
+
+function compactLine(s: Snapshot): { text: string; color: string } {
+  if (!s.ok) return { text: `quota: ${s.error ?? "n/a"}`, color: "red" };
+  const model = s.models[0];
+  const w = model?.fiveHour ?? model?.weekly;
+  if (!w) return { text: "quota: ?", color: "yellow" };
+  return { text: `quota ${w.remainingPercent}%`, color: pickColor(w.remainingPercent) };
+}
+
+const tui: TuiPlugin = async (api: TuiPluginApi) => {
+  const [snapshot, setSnapshot] = createSignal<Snapshot>(EMPTY);
+  const [loading, setLoading] = createSignal(false);
+
+  const refresh = async () => {
+    if (loading()) return;
+    setLoading(true);
+    try {
+      setSnapshot(await fetchQuota());
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  await refresh();
+  const timer = setInterval(refresh, CACHE_MS);
+  api.lifecycle.onDispose(() => clearInterval(timer));
+
+  api.slots.register({
+    order: 600,
+    slots: {
+      sidebar_content: (props): any => (
+        <box flexDirection="column" paddingLeft={1} paddingRight={1} gap={0}>
+          <text fg={api.theme.current.text}>
+            <b>MiniMax Quota</b>
+          </text>
+          <Show
+            when={snapshot().ok}
+            fallback={
+              <box flexDirection="column">
+                <text fg="red">{snapshot().error ?? "failed"}</text>
+                <Show when={snapshot().fetchedAt > 0}>
+                  <text fg={api.theme.current.textMuted}>
+                    tried {fmtAge(snapshot().fetchedAt)}
+                  </text>
+                </Show>
+              </box>
+            }
+          >
+            <For each={snapshot().models}>
+              {(model) => (
+                <box flexDirection="column" gap={0}>
+                  <text fg={api.theme.current.textMuted}>
+                    <b>{model.modelName}</b>
+                  </text>
+                  <Show when={model.fiveHour}>
+                    {(w) => (
+                      <box flexDirection="column" gap={0}>
+                        <text fg={api.theme.current.textMuted}>5h</text>
+                        <text fg={pickColor(w().remainingPercent)}>
+                          {progressBar(w().remainingPercent)} {w().remainingPercent}%
+                        </text>
+                        <text fg={api.theme.current.textMuted}>
+                          reset in {fmtDuration(w().endTimeMs - Date.now())}
+                        </text>
+                      </box>
+                    )}
+                  </Show>
+                  <Show when={model.weekly}>
+                    {(w) => (
+                      <box flexDirection="column" gap={0}>
+                        <text fg={api.theme.current.textMuted}>7d weekly</text>
+                        <text fg={pickColor(w().remainingPercent)}>
+                          {progressBar(w().remainingPercent)} {w().remainingPercent}%
+                        </text>
+                        <text fg={api.theme.current.textMuted}>
+                          reset in {fmtDuration(w().endTimeMs - Date.now())}
+                        </text>
+                      </box>
+                    )}
+                  </Show>
+                </box>
+              )}
+            </For>
+            <text fg={api.theme.current.textMuted}>updated {fmtAge(snapshot().fetchedAt)}</text>
+          </Show>
+        </box>
+      ),
+
+      session_prompt: (props): any => {
+        const line = compactLine(snapshot());
+        return (
+          <api.ui.Prompt
+            sessionID={props.session_id}
+            visible={props.visible}
+            disabled={props.disabled}
+            onSubmit={props.on_submit}
+            ref={props.ref}
+            right={
+              <box flexDirection="row" gap={1}>
+                <text fg={line.color}>{line.text}</text>
+              </box>
+            }
+          />
+        );
+      },
+    },
+  });
+
+  api.keymap.registerLayer({
+    commands: [
+      {
+        namespace: "palette",
+        name: "minimax-quota.show",
+        title: "MiniMax quota",
+        desc: "Show MiniMax coding plan quota (refresh + detail)",
+        category: "MiniMax",
+        slashName: "quota-m",
+        async run() {
+          await refresh();
+          const s = snapshot();
+          const out: string[] = [];
+          out.push("MiniMax Coding Plan");
+          out.push("─".repeat(32));
+          if (!s.ok) {
+            out.push(`error: ${s.error}`);
+          } else {
+            for (const m of s.models) {
+              out.push(m.modelName);
+              for (const w of [m.fiveHour, m.weekly]) {
+                if (!w) continue;
+                out.push(`  ${w.label}`);
+                out.push(`    ${progressBar(w.remainingPercent, 24)} ${w.remainingPercent}%`);
+                out.push(`    reset in ${fmtDuration(w.endTimeMs - Date.now())}  (${new Date(w.endTimeMs).toISOString()})`);
+              }
+            }
+            out.push("─".repeat(32));
+            out.push(`fetched: ${fmtAge(s.fetchedAt)}`);
+          }
+          const text = out.join("\n");
+          api.ui.toast({ variant: s.ok ? "info" : "error", message: text });
+          if (api.ui.dialog.open) {
+            api.ui.dialog.replace({
+              size: "large",
+              onClose: () => api.ui.dialog.clear(),
+              get children() {
+                return (
+                  <box flexDirection="column" paddingLeft={1} paddingRight={1}>
+                    <For each={text.split("\n")}>
+                      {(line) => <text fg={api.theme.current.text}>{line}</text>}
+                    </For>
+                  </box>
+                );
+              },
+            } as any);
+          }
+        },
+      },
+    ],
+  });
+};
+
+const pluginModule: TuiPluginModule = {
+  id: "@kvanton/opencode-minimax-quota",
+  tui,
+};
+
+export default pluginModule;
