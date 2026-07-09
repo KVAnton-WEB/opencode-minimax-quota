@@ -149,6 +149,11 @@ function computeTokenStats(messages: any[] | undefined): TokenStats {
     if (!t) continue;
     if (typeof t.input === "number") input += t.input;
     if (typeof t.output === "number") output += t.output;
+    const cache = t.cache;
+    if (cache) {
+      if (typeof cache.read === "number") input += cache.read;
+      if (typeof cache.write === "number") input += cache.write;
+    }
   }
   return { input, output };
 }
