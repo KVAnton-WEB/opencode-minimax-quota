@@ -9,6 +9,7 @@ import { createElement as _$createElement } from "@opentui/solid";
 /** @jsxImportSource @opentui/solid */
 
 import { Show, For, createSignal } from "solid-js";
+import { Database } from "bun:sqlite";
 const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
 const CACHE_MS = 60_000;
 const PREFERRED_MODEL = "general";
@@ -184,29 +185,14 @@ const tui = async api => {
   let pending = false;
   let db = null;
   let stmt = null;
-  const runtimeInfo = {
-    versions: {
-      ...process.versions
-    },
-    hasBunGlobal: typeof globalThis.Bun !== "undefined",
-    bunSqliteType: typeof globalThis.Bun?.sqlite,
-    nodeSqlite: typeof globalThis.require === "function"
-  };
   const getDb = () => {
     if (db) return db;
-    const Bun = globalThis.Bun;
-    if (Bun?.sqlite) {
-      const {
-        Database
-      } = Bun.sqlite;
-      const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
-      db = new Database(path, {
-        readonly: true
-      });
-      stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
-      return db;
-    }
-    throw new Error(`bun:sqlite unavailable. runtime=${JSON.stringify(runtimeInfo)}`);
+    const path = `${process.env.HOME}/.local/share/opencode/opencode.db`;
+    db = new Database(path, {
+      readonly: true
+    });
+    stmt = db.query("SELECT data FROM message WHERE session_id = ? ORDER BY time_created ASC");
+    return db;
   };
   const recomputeTokens = async () => {
     if (pending) return;
@@ -222,7 +208,7 @@ const tui = async api => {
         setDebug(`route=${route.name} sid=<none>`);
         return;
       }
-      const conn = await getDb();
+      const conn = getDb();
       const rows = stmt.all(sid);
       let input = 0;
       let output = 0;
