@@ -182,14 +182,19 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
         return;
       }
       const res = await api.client.session.messages({ path: { id: sid } });
-      const t = typeof res;
-      const keys = res && typeof res === "object" ? Object.keys(res).join(",") : "";
-      const inner = (res as any)?.data ?? (res as any);
-      const innerType = inner === null ? "null" : Array.isArray(inner) ? "array" : typeof inner;
-      const list = Array.isArray(inner) ? inner : [];
+      // SDK returns RPC wrapper { error, request, response }; data lives at .data
+      const data = (res as any)?.data;
+      const err = (res as any)?.error;
+      const respKeys = (res as any)?.response && typeof (res as any).response === "object"
+        ? Object.keys((res as any).response).join(",")
+        : "";
+      const inner = Array.isArray(data) ? data : Array.isArray(err) ? err : [];
+      const list = inner;
       const sample = list[0];
       setDebug(
-        `route=${route.name} sid=${sid.slice(-6)} res=${t}[${keys}] inner=${innerType}[${Array.isArray(inner) ? inner.length : "n/a"}]` +
+        `route=${route.name} sid=${sid.slice(-6)} data?=${Array.isArray(data) ? `array[${data.length}]` : typeof data}` +
+          ` err?=${err ? (Array.isArray(err) ? `array[${err.length}]` : typeof err) : "no"}` +
+          ` respKeys=${respKeys}` +
           (sample
             ? ` sample=${Object.keys(sample).slice(0, 5).join(",")}` +
               ` tokens=${JSON.stringify(sample.tokens ?? sample.info?.tokens ?? null)?.slice(0, 60)}`
