@@ -10,14 +10,14 @@
       "default": "./dist/tui.js"
     }
   },
-  "oc-plugin": ["tui"],
   "engines": {
     "opencode": "^2.0.0"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/**/*.test.ts\""
   },
   "peerDependencies": {
     "@opencode/plugin": "^2.0.0",

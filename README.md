@@ -15,6 +15,9 @@ echo 'export { default } from "/absolute/path/to/opencode-minimax-quota/dist/tui
   > ~/.opencode/plugins/minimax-quota/tui.js
 ```
 
+The whole `dist/` directory has to stay where it is — `dist/tui.js` imports
+`./quota.js` next to it.
+
 Requires `MINIMAX_CODING_PLAN_API_KEY` in the environment where OpenCode
 is launched.
 
@@ -28,6 +31,7 @@ skipped without a warning in V2.0.28, which is why the shim above is used.
 ```bash
 npm install
 npm run build
+npm test
 ```
 
 ## What it shows
@@ -42,27 +46,40 @@ npm run build
 - **`/quota-m`** slash command: detailed quota snapshot + session
   tokens in a toast / dialog.
 
+shortcut: a slot `render` runs **once and untracked** — the host calls it
+through Solid's `createComponent`, which drops the tracking context. A
+signal read into a local variable (`const s = snapshot()`) therefore stays
+frozen at its mount value. Read reactive values inside the JSX instead
+(`{quota().ok}`, `<For each={quota().models}>`), where Solid compiles the
+read into a tracked effect.
+
 ## API
 
 Endpoint: `https://www.minimax.io/v1/token_plan/remains`
 Auth: `Authorization: Bearer $MINIMAX_CODING_PLAN_API_KEY`
 
-Response shape (per model):
+Response shape:
 
 ```json
 {
-  "model_name": "general",
-  "current_interval_remaining_percent": 78,
-  "current_interval_usage_count": 0,
-  "current_interval_total_count": 0,
-  "start_time": 1783609200000,
-  "end_time":   1783627200000,
-  "current_weekly_remaining_percent": 97,
-  "current_weekly_usage_count": 0,
-  "current_weekly_total_count": 0,
-  "weekly_start_time": 1783296000000,
-  "weekly_end_time":   1783900800000,
-  "base_resp": { "status_code": 0, "status_msg": "success" }
+  "base_resp": { "status_code": 0, "status_msg": "success" },
+  "model_remains": [
+    {
+      "model_name": "general",
+      "current_interval_status": 1,
+      "current_interval_remaining_percent": 34,
+      "current_interval_total_count": 0,
+      "current_interval_usage_count": 0,
+      "start_time": 1794814612292,
+      "end_time": 1794832612292,
+      "current_weekly_status": 1,
+      "current_weekly_remaining_percent": 65,
+      "current_weekly_total_count": 0,
+      "current_weekly_usage_count": 0,
+      "weekly_start_time": 1794564095976,
+      "weekly_end_time": 1795168895976
+    }
+  ]
 }
 ```
 

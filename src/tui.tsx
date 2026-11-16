@@ -1,38 +1,17 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui";
 import { Show, For, createSignal } from "solid-js";
+import { EMPTY, fetchQuota, type Snapshot, type Window } from "./quota.js";
 
-const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
 const CACHE_MS = 60_000;
-const PREFERRED_MODEL = "general";
 
 type Theme = Plugin.Context["theme"];
-
-type Window = {
-  label: string;
-  remainingPercent: number;
-  endTimeMs: number;
-};
-
-type ModelQuota = {
-  modelName: string;
-  fiveHour: Window | null;
-  weekly: Window | null;
-};
 
 type TokenStats = {
   input: number;
   output: number;
 };
 
-type Snapshot = {
-  ok: boolean;
-  fetchedAt: number;
-  models: ModelQuota[];
-  error?: string;
-};
-
-const EMPTY: Snapshot = { ok: false, fetchedAt: 0, models: [], error: "loading…" };
 const ZERO_TOKENS: TokenStats = { input: 0, output: 0 };
 
 function fmtDuration(ms: number): string {
@@ -63,64 +42,6 @@ function quotaColor(theme: Theme, p: number) {
 function progressBar(p: number, width = 16): string {
   const filled = Math.max(0, Math.min(width, Math.round((p / 100) * width)));
   return "█".repeat(filled) + "░".repeat(width - filled);
-}
-
-function buildWindow(prefix: "current_interval" | "current_weekly", entry: any): Window | null {
-  const pct = num(entry[`${prefix}_remaining_percent`]);
-  if (pct === undefined) return null;
-  return {
-    label: prefix === "current_interval" ? "5h" : "7d",
-    remainingPercent: pct,
-    endTimeMs: num(entry[prefix === "current_interval" ? "end_time" : "weekly_end_time"]) ?? 0,
-  };
-}
-
-function parseQuota(json: any): Snapshot {
-  const baseResp = json?.base_resp;
-  if (baseResp && baseResp.status_code !== undefined && baseResp.status_code !== 0) {
-    return { ...EMPTY, error: baseResp.status_msg || `code ${baseResp.status_code}` };
-  }
-  const list = json?.model_remains ?? json?.data ?? json?.result;
-  if (!Array.isArray(list)) {
-    return { ...EMPTY, error: "unexpected response shape" };
-  }
-  const all: ModelQuota[] = list
-    .map((entry: any) => ({
-      modelName: String(entry?.model_name ?? "unknown"),
-      fiveHour: buildWindow("current_interval", entry),
-      weekly: buildWindow("current_weekly", entry),
-    }))
-    .filter((m: ModelQuota) => m.fiveHour || m.weekly);
-  const preferred = all.find((m) => m.modelName === PREFERRED_MODEL);
-  const models = preferred ? [preferred] : all.slice(0, 1);
-  if (!models.length) {
-    return { ...EMPTY, error: "no quota windows in response" };
-  }
-  return { ok: true, fetchedAt: Date.now(), models };
-}
-
-function num(x: unknown): number | undefined {
-  if (typeof x === "number" && Number.isFinite(x)) return x;
-  if (typeof x === "string") {
-    const n = Number(x);
-    return Number.isFinite(n) ? n : undefined;
-  }
-  return undefined;
-}
-
-async function fetchQuota(): Promise<Snapshot> {
-  const key = process.env.MINIMAX_CODING_PLAN_API_KEY;
-  if (!key) return { ...EMPTY, error: "MINIMAX_CODING_PLAN_API_KEY not set" };
-  try {
-    const res = await fetch(ENDPOINT, {
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return { ...EMPTY, error: `HTTP ${res.status}` };
-    return parseQuota(await res.json());
-  } catch (e) {
-    return { ...EMPTY, error: String((e as Error)?.message ?? e) };
-  }
 }
 
 function compactLine(theme: Theme, s: Snapshot): { text: string; color: ReturnType<typeof quotaColor> } {
@@ -178,15 +99,15 @@ export default Plugin.define({
   setup(context) {
     const theme = context.theme;
     const [snapshot, setSnapshot] = createSignal<Snapshot>(EMPTY);
-    const [loading, setLoading] = createSignal(false);
 
+    let loading = false;
     const refresh = async () => {
-      if (loading()) return;
-      setLoading(true);
+      if (loading) return;
+      loading = true;
       try {
         setSnapshot(await fetchQuota());
       } finally {
-        setLoading(false);
+        loading = false;
       }
     };
 
@@ -204,28 +125,31 @@ export default Plugin.define({
     // itself, so no explicit sync() — add `context.data.session.sync(id)` on
     // that event if the token counts ever look stale.
 
+    // The host calls a slot render once and untracked, so every reactive read
+    // has to live inside a JSX expression — a value hoisted into a local
+    // variable stays frozen at the value it had while mounting.
     const unregisterSidebar = context.ui.slot({
       append: "sidebar.content",
-      render: ({ sessionID }) => {
-        const tokens = tokensFor(sessionID);
-        const s = snapshot();
+      render: (props) => {
+        const quota = () => snapshot();
+        const tokens = () => tokensFor(props.sessionID);
         return (
           <box flexDirection="column" paddingLeft={1} paddingRight={1} gap={0}>
             <text fg={theme.text.base}>
               <b>MiniMax Quota</b>
             </text>
             <Show
-              when={s.ok}
+              when={quota().ok}
               fallback={
                 <box flexDirection="column">
-                  <text fg={theme.text.feedback.error.base}>{s.error ?? "failed"}</text>
-                  <Show when={s.fetchedAt > 0}>
-                    <text fg={theme.text.muted}>tried {fmtAge(s.fetchedAt)}</text>
+                  <text fg={theme.text.feedback.error.base}>{quota().error ?? "failed"}</text>
+                  <Show when={quota().fetchedAt > 0}>
+                    <text fg={theme.text.muted}>tried {fmtAge(quota().fetchedAt)}</text>
                   </Show>
                 </box>
               }
             >
-              <For each={s.models}>
+              <For each={quota().models}>
                 {(model) => (
                   <box flexDirection="column" gap={0}>
                     <Show when={model.fiveHour}>{(w) => renderWindowBlock(theme, "5h", w())}</Show>
@@ -242,10 +166,10 @@ export default Plugin.define({
                   <b>Session tokens</b>
                 </text>
                 <text fg={theme.text.base}>
-                  ↑ {fmtTokens(tokens.input)}  ↓ {fmtTokens(tokens.output)}
+                  ↑ {fmtTokens(tokens().input)}  ↓ {fmtTokens(tokens().output)}
                 </text>
               </box>
-              <text fg={theme.text.muted}>updated {fmtAge(s.fetchedAt)}</text>
+              <text fg={theme.text.muted}>updated {fmtAge(quota().fetchedAt)}</text>
             </Show>
           </box>
         );
@@ -254,15 +178,15 @@ export default Plugin.define({
 
     const unregisterFooter = context.ui.slot({
       append: "prompt.footer.status",
-      render: (input) => {
-        const tokens = tokensFor(input.sessionID);
-        const line = compactLine(theme, snapshot());
+      render: (props) => {
+        const tokens = () => tokensFor(props.sessionID);
+        const line = () => compactLine(theme, snapshot());
         return (
           <box flexDirection="row" gap={2}>
             <text fg={theme.text.muted}>
-              ↑{fmtTokens(tokens.input)} ↓{fmtTokens(tokens.output)}
+              ↑{fmtTokens(tokens().input)} ↓{fmtTokens(tokens().output)}
             </text>
-            <text fg={line.color}>{line.text}</text>
+            <text fg={line().color}>{line().text}</text>
           </box>
         );
       },
@@ -283,8 +207,10 @@ export default Plugin.define({
             const route = context.ui.router.current();
             const s = snapshot();
             const body = detailBody(s, tokensFor(route.type === "session" ? route.sessionID : undefined));
-            context.ui.toast.show({ variant: s.ok ? "info" : "error", message: body });
-            context.ui.dialog.set({ size: "large", centered: true });
+            context.ui.toast.show({
+              variant: s.ok ? "info" : "error",
+              message: s.ok ? "MiniMax quota refreshed" : `MiniMax quota: ${s.error}`,
+            });
             context.ui.dialog.show(
               () => (
                 <box flexDirection="column" paddingLeft={1} paddingRight={1}>
@@ -295,6 +221,9 @@ export default Plugin.define({
               ),
               () => context.ui.dialog.clear(),
             );
+            // `show()` resets the dialog to medium size, so the size has to be
+            // applied after it.
+            context.ui.dialog.set({ size: "large", centered: true });
           },
         },
       ],

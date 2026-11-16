@@ -9,15 +9,8 @@ import { createElement as _$createElement } from "@opentui/solid";
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui";
 import { Show, For, createSignal } from "solid-js";
-const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
+import { EMPTY, fetchQuota } from "./quota.js";
 const CACHE_MS = 60_000;
-const PREFERRED_MODEL = "general";
-const EMPTY = {
-  ok: false,
-  fetchedAt: 0,
-  models: [],
-  error: "loading…"
-};
 const ZERO_TOKENS = {
   input: 0,
   output: 0
@@ -47,83 +40,6 @@ function quotaColor(theme, p) {
 function progressBar(p, width = 16) {
   const filled = Math.max(0, Math.min(width, Math.round(p / 100 * width)));
   return "█".repeat(filled) + "░".repeat(width - filled);
-}
-function buildWindow(prefix, entry) {
-  const pct = num(entry[`${prefix}_remaining_percent`]);
-  if (pct === undefined) return null;
-  return {
-    label: prefix === "current_interval" ? "5h" : "7d",
-    remainingPercent: pct,
-    endTimeMs: num(entry[prefix === "current_interval" ? "end_time" : "weekly_end_time"]) ?? 0
-  };
-}
-function parseQuota(json) {
-  const baseResp = json?.base_resp;
-  if (baseResp && baseResp.status_code !== undefined && baseResp.status_code !== 0) {
-    return {
-      ...EMPTY,
-      error: baseResp.status_msg || `code ${baseResp.status_code}`
-    };
-  }
-  const list = json?.model_remains ?? json?.data ?? json?.result;
-  if (!Array.isArray(list)) {
-    return {
-      ...EMPTY,
-      error: "unexpected response shape"
-    };
-  }
-  const all = list.map(entry => ({
-    modelName: String(entry?.model_name ?? "unknown"),
-    fiveHour: buildWindow("current_interval", entry),
-    weekly: buildWindow("current_weekly", entry)
-  })).filter(m => m.fiveHour || m.weekly);
-  const preferred = all.find(m => m.modelName === PREFERRED_MODEL);
-  const models = preferred ? [preferred] : all.slice(0, 1);
-  if (!models.length) {
-    return {
-      ...EMPTY,
-      error: "no quota windows in response"
-    };
-  }
-  return {
-    ok: true,
-    fetchedAt: Date.now(),
-    models
-  };
-}
-function num(x) {
-  if (typeof x === "number" && Number.isFinite(x)) return x;
-  if (typeof x === "string") {
-    const n = Number(x);
-    return Number.isFinite(n) ? n : undefined;
-  }
-  return undefined;
-}
-async function fetchQuota() {
-  const key = process.env.MINIMAX_CODING_PLAN_API_KEY;
-  if (!key) return {
-    ...EMPTY,
-    error: "MINIMAX_CODING_PLAN_API_KEY not set"
-  };
-  try {
-    const res = await fetch(ENDPOINT, {
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json"
-      },
-      signal: AbortSignal.timeout(10_000)
-    });
-    if (!res.ok) return {
-      ...EMPTY,
-      error: `HTTP ${res.status}`
-    };
-    return parseQuota(await res.json());
-  } catch (e) {
-    return {
-      ...EMPTY,
-      error: String(e?.message ?? e)
-    };
-  }
 }
 function compactLine(theme, s) {
   if (!s.ok) return {
@@ -215,14 +131,14 @@ export default Plugin.define({
   setup(context) {
     const theme = context.theme;
     const [snapshot, setSnapshot] = createSignal(EMPTY);
-    const [loading, setLoading] = createSignal(false);
+    let loading = false;
     const refresh = async () => {
-      if (loading()) return;
-      setLoading(true);
+      if (loading) return;
+      loading = true;
       try {
         setSnapshot(await fetchQuota());
       } finally {
-        setLoading(false);
+        loading = false;
       }
     };
 
@@ -242,13 +158,14 @@ export default Plugin.define({
     // itself, so no explicit sync() — add `context.data.session.sync(id)` on
     // that event if the token counts ever look stale.
 
+    // The host calls a slot render once and untracked, so every reactive read
+    // has to live inside a JSX expression — a value hoisted into a local
+    // variable stays frozen at the value it had while mounting.
     const unregisterSidebar = context.ui.slot({
       append: "sidebar.content",
-      render: ({
-        sessionID
-      }) => {
-        const tokens = tokensFor(sessionID);
-        const s = snapshot();
+      render: props => {
+        const quota = () => snapshot();
+        const tokens = () => tokensFor(props.sessionID);
         return (() => {
           var _el$0 = _$createElement("box"),
             _el$1 = _$createElement("text"),
@@ -262,7 +179,7 @@ export default Plugin.define({
           _$insertNode(_el$10, _$createTextNode(`MiniMax Quota`));
           _$insert(_el$0, _$createComponent(Show, {
             get when() {
-              return s.ok;
+              return quota().ok;
             },
             get fallback() {
               return (() => {
@@ -270,16 +187,16 @@ export default Plugin.define({
                   _el$23 = _$createElement("text");
                 _$insertNode(_el$22, _el$23);
                 _$setProp(_el$22, "flexDirection", "column");
-                _$insert(_el$23, () => s.error ?? "failed");
+                _$insert(_el$23, () => quota().error ?? "failed");
                 _$insert(_el$22, _$createComponent(Show, {
                   get when() {
-                    return s.fetchedAt > 0;
+                    return quota().fetchedAt > 0;
                   },
                   get children() {
                     var _el$24 = _$createElement("text"),
                       _el$25 = _$createTextNode(`tried `);
                     _$insertNode(_el$24, _el$25);
-                    _$insert(_el$24, () => fmtAge(s.fetchedAt), null);
+                    _$insert(_el$24, () => fmtAge(quota().fetchedAt), null);
                     _$effect(_$p => _$setProp(_el$24, "fg", theme.text.muted, _$p));
                     return _el$24;
                   }
@@ -291,7 +208,7 @@ export default Plugin.define({
             get children() {
               return [_$createComponent(For, {
                 get each() {
-                  return s.models;
+                  return quota().models;
                 },
                 children: model => (() => {
                   var _el$26 = _$createElement("box");
@@ -340,8 +257,8 @@ export default Plugin.define({
                 _$insertNode(_el$15, _$createTextNode(`Session tokens`));
                 _$insertNode(_el$17, _el$18);
                 _$insertNode(_el$17, _el$19);
-                _$insert(_el$17, () => fmtTokens(tokens.input), _el$19);
-                _$insert(_el$17, () => fmtTokens(tokens.output), null);
+                _$insert(_el$17, () => fmtTokens(tokens().input), _el$19);
+                _$insert(_el$17, () => fmtTokens(tokens().output), null);
                 _$effect(_p$ => {
                   var _v$4 = theme.text.muted,
                     _v$5 = theme.text.base;
@@ -357,7 +274,7 @@ export default Plugin.define({
                 var _el$20 = _$createElement("text"),
                   _el$21 = _$createTextNode(`updated `);
                 _$insertNode(_el$20, _el$21);
-                _$insert(_el$20, () => fmtAge(s.fetchedAt), null);
+                _$insert(_el$20, () => fmtAge(quota().fetchedAt), null);
                 _$effect(_$p => _$setProp(_el$20, "fg", theme.text.muted, _$p));
                 return _el$20;
               })()];
@@ -370,9 +287,9 @@ export default Plugin.define({
     });
     const unregisterFooter = context.ui.slot({
       append: "prompt.footer.status",
-      render: input => {
-        const tokens = tokensFor(input.sessionID);
-        const line = compactLine(theme, snapshot());
+      render: props => {
+        const tokens = () => tokensFor(props.sessionID);
+        const line = () => compactLine(theme, snapshot());
         return (() => {
           var _el$28 = _$createElement("box"),
             _el$29 = _$createElement("text"),
@@ -385,12 +302,12 @@ export default Plugin.define({
           _$setProp(_el$28, "gap", 2);
           _$insertNode(_el$29, _el$30);
           _$insertNode(_el$29, _el$31);
-          _$insert(_el$29, () => fmtTokens(tokens.input), _el$31);
-          _$insert(_el$29, () => fmtTokens(tokens.output), null);
-          _$insert(_el$32, () => line.text);
+          _$insert(_el$29, () => fmtTokens(tokens().input), _el$31);
+          _$insert(_el$29, () => fmtTokens(tokens().output), null);
+          _$insert(_el$32, () => line().text);
           _$effect(_p$ => {
             var _v$6 = theme.text.muted,
-              _v$7 = line.color;
+              _v$7 = line().color;
             _v$6 !== _p$.e && (_p$.e = _$setProp(_el$29, "fg", _v$6, _p$.e));
             _v$7 !== _p$.t && (_p$.t = _$setProp(_el$32, "fg", _v$7, _p$.t));
             return _p$;
@@ -420,11 +337,7 @@ export default Plugin.define({
           const body = detailBody(s, tokensFor(route.type === "session" ? route.sessionID : undefined));
           context.ui.toast.show({
             variant: s.ok ? "info" : "error",
-            message: body
-          });
-          context.ui.dialog.set({
-            size: "large",
-            centered: true
+            message: s.ok ? "MiniMax quota refreshed" : `MiniMax quota: ${s.error}`
           });
           context.ui.dialog.show(() => (() => {
             var _el$33 = _$createElement("box");
@@ -444,6 +357,12 @@ export default Plugin.define({
             }));
             return _el$33;
           })(), () => context.ui.dialog.clear());
+          // `show()` resets the dialog to medium size, so the size has to be
+          // applied after it.
+          context.ui.dialog.set({
+            size: "large",
+            centered: true
+          });
         }
       }]
     }));
