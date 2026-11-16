@@ -1,13 +1,13 @@
 import { memo as _$memo } from "@opentui/solid";
-import { effect as _$effect } from "@opentui/solid";
-import { insert as _$insert } from "@opentui/solid";
 import { createComponent as _$createComponent } from "@opentui/solid";
+import { effect as _$effect } from "@opentui/solid";
 import { createTextNode as _$createTextNode } from "@opentui/solid";
 import { insertNode as _$insertNode } from "@opentui/solid";
+import { insert as _$insert } from "@opentui/solid";
 import { setProp as _$setProp } from "@opentui/solid";
 import { createElement as _$createElement } from "@opentui/solid";
 /** @jsxImportSource @opentui/solid */
-
+import { Plugin } from "@opencode/plugin/tui";
 import { Show, For, createSignal } from "solid-js";
 const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
 const CACHE_MS = 60_000;
@@ -15,7 +15,12 @@ const PREFERRED_MODEL = "general";
 const EMPTY = {
   ok: false,
   fetchedAt: 0,
-  models: []
+  models: [],
+  error: "loading…"
+};
+const ZERO_TOKENS = {
+  input: 0,
+  output: 0
 };
 function fmtDuration(ms) {
   if (ms <= 0) return "now";
@@ -34,10 +39,10 @@ function fmtAge(ts) {
   if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
   return `${Math.floor(sec / 3600)}h ago`;
 }
-function pickColor(p) {
-  if (p >= 50) return "green";
-  if (p >= 20) return "yellow";
-  return "red";
+function quotaColor(theme, p) {
+  if (p >= 50) return theme.text.feedback.success.base;
+  if (p >= 20) return theme.text.feedback.warning.base;
+  return theme.text.feedback.error.base;
 }
 function progressBar(p, width = 16) {
   const filled = Math.max(0, Math.min(width, Math.round(p / 100 * width)));
@@ -49,10 +54,7 @@ function buildWindow(prefix, entry) {
   return {
     label: prefix === "current_interval" ? "5h" : "7d",
     remainingPercent: pct,
-    totalCount: num(entry[`${prefix}_total_count`]) ?? 0,
-    usageCount: num(entry[`${prefix}_usage_count`]) ?? 0,
-    endTimeMs: num(entry[prefix === "current_interval" ? "end_time" : "weekly_end_time"]) ?? 0,
-    startTimeMs: num(entry[prefix === "current_interval" ? "start_time" : "weekly_start_time"]) ?? 0
+    endTimeMs: num(entry[prefix === "current_interval" ? "end_time" : "weekly_end_time"]) ?? 0
   };
 }
 function parseQuota(json) {
@@ -108,7 +110,8 @@ async function fetchQuota() {
       headers: {
         Authorization: `Bearer ${key}`,
         "Content-Type": "application/json"
-      }
+      },
+      signal: AbortSignal.timeout(10_000)
     });
     if (!res.ok) return {
       ...EMPTY,
@@ -122,20 +125,20 @@ async function fetchQuota() {
     };
   }
 }
-function compactLine(s) {
+function compactLine(theme, s) {
   if (!s.ok) return {
     text: `quota: ${s.error ?? "n/a"}`,
-    color: "red"
+    color: theme.text.feedback.error.base
   };
   const model = s.models[0];
   const w = model?.fiveHour ?? model?.weekly;
   if (!w) return {
     text: "quota: ?",
-    color: "yellow"
+    color: theme.text.feedback.warning.base
   };
   return {
     text: `quota ${w.remainingPercent}%`,
-    color: pickColor(w.remainingPercent)
+    color: quotaColor(theme, w.remainingPercent)
   };
 }
 function fmtTokens(n) {
@@ -144,382 +147,310 @@ function fmtTokens(n) {
   if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
-function computeTokenStats(messages) {
-  if (!messages) return {
-    input: 0,
-    output: 0
-  };
-  let input = 0;
-  let output = 0;
-  for (const m of messages) {
-    // SDK returns flat { id, sessionID, role, tokens, ... }; older API
-    // may wrap as { info: { ... }, parts: [...] } — accept both.
-    const t = m?.tokens ?? m?.info?.tokens;
-    if (!t) continue;
-    if (typeof t.input === "number") input += t.input;
-    if (typeof t.output === "number") output += t.output;
-    const cache = t.cache;
-    if (cache) {
-      if (typeof cache.read === "number") input += cache.read;
-      if (typeof cache.write === "number") input += cache.write;
+function renderWindowBlock(theme, label, w) {
+  return (() => {
+    var _el$ = _$createElement("box"),
+      _el$2 = _$createElement("text"),
+      _el$3 = _$createElement("b"),
+      _el$4 = _$createTextNode(` (reset in `),
+      _el$5 = _$createElement("span"),
+      _el$6 = _$createTextNode(`)`),
+      _el$7 = _$createElement("text"),
+      _el$8 = _$createTextNode(` `),
+      _el$9 = _$createTextNode(`%`);
+    _$insertNode(_el$, _el$2);
+    _$insertNode(_el$, _el$7);
+    _$setProp(_el$, "flexDirection", "column");
+    _$setProp(_el$, "gap", 0);
+    _$insertNode(_el$2, _el$3);
+    _$insertNode(_el$2, _el$4);
+    _$insertNode(_el$2, _el$5);
+    _$insertNode(_el$2, _el$6);
+    _$insert(_el$3, label);
+    _$insert(_el$5, () => fmtDuration(w.endTimeMs - Date.now()));
+    _$insertNode(_el$7, _el$8);
+    _$insertNode(_el$7, _el$9);
+    _$insert(_el$7, () => progressBar(w.remainingPercent), _el$8);
+    _$insert(_el$7, () => w.remainingPercent, _el$9);
+    _$effect(_p$ => {
+      var _v$ = theme.text.muted,
+        _v$2 = {
+          fg: theme.text.base
+        },
+        _v$3 = quotaColor(theme, w.remainingPercent);
+      _v$ !== _p$.e && (_p$.e = _$setProp(_el$2, "fg", _v$, _p$.e));
+      _v$2 !== _p$.t && (_p$.t = _$setProp(_el$5, "style", _v$2, _p$.t));
+      _v$3 !== _p$.a && (_p$.a = _$setProp(_el$7, "fg", _v$3, _p$.a));
+      return _p$;
+    }, {
+      e: undefined,
+      t: undefined,
+      a: undefined
+    });
+    return _el$;
+  })();
+}
+function detailBody(s, t) {
+  const out = ["MiniMax Coding Plan", "─".repeat(32)];
+  if (!s.ok) {
+    out.push(`error: ${s.error}`);
+  } else {
+    for (const m of s.models) {
+      out.push(m.modelName);
+      for (const w of [m.fiveHour, m.weekly]) {
+        if (!w) continue;
+        out.push(`  ${w.label}`);
+        out.push(`    ${progressBar(w.remainingPercent, 24)} ${w.remainingPercent}%`);
+        out.push(`    reset in ${fmtDuration(w.endTimeMs - Date.now())}  (${new Date(w.endTimeMs).toISOString()})`);
+      }
     }
   }
-  return {
-    input,
-    output
-  };
+  out.push("─".repeat(32));
+  out.push(`Session tokens: ↑ ${t.input}  ↓ ${t.output}`);
+  if (s.ok) out.push(`fetched: ${fmtAge(s.fetchedAt)}`);
+  return out.join("\n");
 }
-const tui = async api => {
-  const [snapshot, setSnapshot] = createSignal(EMPTY);
-  const [loading, setLoading] = createSignal(false);
-  const [tokens, setTokens] = createSignal({
-    input: 0,
-    output: 0
-  });
-  const refresh = async () => {
-    if (loading()) return;
-    setLoading(true);
-    try {
-      setSnapshot(await fetchQuota());
-    } finally {
-      setLoading(false);
-    }
-  };
-  let pending = false;
-  const recomputeTokens = () => {
-    if (pending) return;
-    pending = true;
-    try {
-      const route = api.route.current;
-      const sid = route.name === "session" ? route.params?.sessionID : undefined;
-      if (!sid) {
-        setTokens({
-          input: 0,
-          output: 0
-        });
-        return;
-      }
-      const messages = api.state.session.messages(sid);
-      setTokens(computeTokenStats(messages));
-    } finally {
-      pending = false;
-    }
-  };
-  await refresh();
-  recomputeTokens();
-  const timer = setInterval(() => {
-    refresh();
-    recomputeTokens();
-  }, CACHE_MS);
-  api.lifecycle.onDispose(() => clearInterval(timer));
-  api.event.on("message.updated", recomputeTokens);
-  api.event.on("message.removed", recomputeTokens);
-  api.event.on("message.part.updated", recomputeTokens);
-  api.event.on("session.idle", recomputeTokens);
-  api.event.on("session.status", recomputeTokens);
-  api.event.on("route.changed", recomputeTokens);
-  api.slots.register({
-    order: 600,
-    slots: {
-      sidebar_content: props => (() => {
-        var _el$ = _$createElement("box"),
-          _el$2 = _$createElement("text"),
-          _el$3 = _$createElement("b");
-        _$insertNode(_el$, _el$2);
-        _$setProp(_el$, "flexDirection", "column");
-        _$setProp(_el$, "paddingLeft", 1);
-        _$setProp(_el$, "paddingRight", 1);
-        _$setProp(_el$, "gap", 0);
-        _$insertNode(_el$2, _el$3);
-        _$insertNode(_el$3, _$createTextNode(`MiniMax Quota`));
-        _$insert(_el$, _$createComponent(Show, {
-          get when() {
-            return snapshot().ok;
-          },
-          get fallback() {
-            return (() => {
-              var _el$12 = _$createElement("box"),
-                _el$13 = _$createElement("text");
-              _$insertNode(_el$12, _el$13);
-              _$setProp(_el$12, "flexDirection", "column");
-              _$setProp(_el$13, "fg", "red");
-              _$insert(_el$13, () => snapshot().error ?? "failed");
-              _$insert(_el$12, _$createComponent(Show, {
-                get when() {
-                  return snapshot().fetchedAt > 0;
-                },
-                get children() {
-                  var _el$14 = _$createElement("text"),
-                    _el$15 = _$createTextNode(`tried `);
-                  _$insertNode(_el$14, _el$15);
-                  _$insert(_el$14, () => fmtAge(snapshot().fetchedAt), null);
-                  _$effect(_$p => _$setProp(_el$14, "fg", api.theme.current.textMuted, _$p));
-                  return _el$14;
-                }
-              }), null);
-              return _el$12;
-            })();
-          },
-          get children() {
-            return [_$createComponent(For, {
-              get each() {
-                return snapshot().models;
-              },
-              children: model => (() => {
-                var _el$16 = _$createElement("box"),
-                  _el$17 = _$createElement("text"),
-                  _el$18 = _$createElement("b");
-                _$insertNode(_el$16, _el$17);
-                _$setProp(_el$16, "flexDirection", "column");
-                _$setProp(_el$16, "gap", 0);
-                _$insertNode(_el$17, _el$18);
-                _$insert(_el$18, () => model.modelName);
-                _$insert(_el$16, _$createComponent(Show, {
-                  get when() {
-                    return model.fiveHour;
-                  },
-                  children: w => (() => {
-                    var _el$19 = _$createElement("box"),
-                      _el$20 = _$createElement("text"),
-                      _el$22 = _$createElement("text"),
-                      _el$23 = _$createTextNode(` `),
-                      _el$24 = _$createTextNode(`%`),
-                      _el$25 = _$createElement("text"),
-                      _el$26 = _$createTextNode(`reset in `);
-                    _$insertNode(_el$19, _el$20);
-                    _$insertNode(_el$19, _el$22);
-                    _$insertNode(_el$19, _el$25);
-                    _$setProp(_el$19, "flexDirection", "column");
-                    _$setProp(_el$19, "gap", 0);
-                    _$insertNode(_el$20, _$createTextNode(`5h`));
-                    _$insertNode(_el$22, _el$23);
-                    _$insertNode(_el$22, _el$24);
-                    _$insert(_el$22, () => progressBar(w().remainingPercent), _el$23);
-                    _$insert(_el$22, () => w().remainingPercent, _el$24);
-                    _$insertNode(_el$25, _el$26);
-                    _$insert(_el$25, () => fmtDuration(w().endTimeMs - Date.now()), null);
-                    _$effect(_p$ => {
-                      var _v$3 = api.theme.current.textMuted,
-                        _v$4 = pickColor(w().remainingPercent),
-                        _v$5 = api.theme.current.textMuted;
-                      _v$3 !== _p$.e && (_p$.e = _$setProp(_el$20, "fg", _v$3, _p$.e));
-                      _v$4 !== _p$.t && (_p$.t = _$setProp(_el$22, "fg", _v$4, _p$.t));
-                      _v$5 !== _p$.a && (_p$.a = _$setProp(_el$25, "fg", _v$5, _p$.a));
-                      return _p$;
-                    }, {
-                      e: undefined,
-                      t: undefined,
-                      a: undefined
-                    });
-                    return _el$19;
-                  })()
-                }), null);
-                _$insert(_el$16, _$createComponent(Show, {
-                  get when() {
-                    return model.weekly;
-                  },
-                  children: w => (() => {
-                    var _el$27 = _$createElement("box"),
-                      _el$28 = _$createElement("text"),
-                      _el$30 = _$createElement("text"),
-                      _el$31 = _$createTextNode(` `),
-                      _el$32 = _$createTextNode(`%`),
-                      _el$33 = _$createElement("text"),
-                      _el$34 = _$createTextNode(`reset in `);
-                    _$insertNode(_el$27, _el$28);
-                    _$insertNode(_el$27, _el$30);
-                    _$insertNode(_el$27, _el$33);
-                    _$setProp(_el$27, "flexDirection", "column");
-                    _$setProp(_el$27, "gap", 0);
-                    _$insertNode(_el$28, _$createTextNode(`7d weekly`));
-                    _$insertNode(_el$30, _el$31);
-                    _$insertNode(_el$30, _el$32);
-                    _$insert(_el$30, () => progressBar(w().remainingPercent), _el$31);
-                    _$insert(_el$30, () => w().remainingPercent, _el$32);
-                    _$insertNode(_el$33, _el$34);
-                    _$insert(_el$33, () => fmtDuration(w().endTimeMs - Date.now()), null);
-                    _$effect(_p$ => {
-                      var _v$6 = api.theme.current.textMuted,
-                        _v$7 = pickColor(w().remainingPercent),
-                        _v$8 = api.theme.current.textMuted;
-                      _v$6 !== _p$.e && (_p$.e = _$setProp(_el$28, "fg", _v$6, _p$.e));
-                      _v$7 !== _p$.t && (_p$.t = _$setProp(_el$30, "fg", _v$7, _p$.t));
-                      _v$8 !== _p$.a && (_p$.a = _$setProp(_el$33, "fg", _v$8, _p$.a));
-                      return _p$;
-                    }, {
-                      e: undefined,
-                      t: undefined,
-                      a: undefined
-                    });
-                    return _el$27;
-                  })()
-                }), null);
-                _$effect(_$p => _$setProp(_el$17, "fg", api.theme.current.textMuted, _$p));
-                return _el$16;
-              })()
-            }), (() => {
-              var _el$5 = _$createElement("box"),
-                _el$6 = _$createElement("text"),
-                _el$7 = _$createElement("b"),
-                _el$9 = _$createElement("text"),
-                _el$0 = _$createTextNode(`↑ `),
-                _el$1 = _$createTextNode(` ↓ `);
-              _$insertNode(_el$5, _el$6);
-              _$insertNode(_el$5, _el$9);
-              _$setProp(_el$5, "flexDirection", "column");
-              _$setProp(_el$5, "gap", 0);
-              _$insertNode(_el$6, _el$7);
-              _$insertNode(_el$7, _$createTextNode(`Session tokens`));
-              _$insertNode(_el$9, _el$0);
-              _$insertNode(_el$9, _el$1);
-              _$insert(_el$9, () => fmtTokens(tokens().input), _el$1);
-              _$insert(_el$9, () => fmtTokens(tokens().output), null);
-              _$effect(_p$ => {
-                var _v$ = api.theme.current.textMuted,
-                  _v$2 = api.theme.current.text;
-                _v$ !== _p$.e && (_p$.e = _$setProp(_el$6, "fg", _v$, _p$.e));
-                _v$2 !== _p$.t && (_p$.t = _$setProp(_el$9, "fg", _v$2, _p$.t));
-                return _p$;
-              }, {
-                e: undefined,
-                t: undefined
-              });
-              return _el$5;
-            })(), (() => {
-              var _el$10 = _$createElement("text"),
-                _el$11 = _$createTextNode(`updated `);
-              _$insertNode(_el$10, _el$11);
-              _$insert(_el$10, () => fmtAge(snapshot().fetchedAt), null);
-              _$effect(_$p => _$setProp(_el$10, "fg", api.theme.current.textMuted, _$p));
-              return _el$10;
-            })()];
-          }
-        }), null);
-        _$effect(_$p => _$setProp(_el$2, "fg", api.theme.current.text, _$p));
-        return _el$;
-      })(),
-      session_prompt: props => {
-        const line = compactLine(snapshot());
-        const t = tokens();
-        return _$createComponent(api.ui.Prompt, {
-          get sessionID() {
-            return props.session_id;
-          },
-          get visible() {
-            return props.visible;
-          },
-          get disabled() {
-            return props.disabled;
-          },
-          get onSubmit() {
-            return props.on_submit;
-          },
-          ref(r$) {
-            var _ref$ = props.ref;
-            typeof _ref$ === "function" ? _ref$(r$) : props.ref = r$;
-          },
-          get right() {
-            return (() => {
-              var _el$35 = _$createElement("box"),
-                _el$36 = _$createElement("text"),
-                _el$37 = _$createTextNode(`↑`),
-                _el$38 = _$createTextNode(` ↓`),
-                _el$39 = _$createElement("text");
-              _$insertNode(_el$35, _el$36);
-              _$insertNode(_el$35, _el$39);
-              _$setProp(_el$35, "flexDirection", "row");
-              _$setProp(_el$35, "gap", 2);
-              _$insertNode(_el$36, _el$37);
-              _$insertNode(_el$36, _el$38);
-              _$insert(_el$36, () => fmtTokens(t.input), _el$38);
-              _$insert(_el$36, () => fmtTokens(t.output), null);
-              _$insert(_el$39, () => line.text);
-              _$effect(_p$ => {
-                var _v$9 = api.theme.current.textMuted,
-                  _v$0 = line.color;
-                _v$9 !== _p$.e && (_p$.e = _$setProp(_el$36, "fg", _v$9, _p$.e));
-                _v$0 !== _p$.t && (_p$.t = _$setProp(_el$39, "fg", _v$0, _p$.t));
-                return _p$;
-              }, {
-                e: undefined,
-                t: undefined
-              });
-              return _el$35;
-            })();
-          }
-        });
-      }
-    }
-  });
-  api.keymap.registerLayer({
-    commands: [{
-      namespace: "palette",
-      name: "minimax-quota.show",
-      title: "MiniMax quota",
-      desc: "Show MiniMax coding plan quota (refresh + detail)",
-      category: "MiniMax",
-      slashName: "quota-m",
-      async run() {
-        await refresh();
-        recomputeTokens();
-        const s = snapshot();
-        const t = tokens();
-        const out = [];
-        out.push("MiniMax Coding Plan");
-        out.push("─".repeat(32));
-        if (!s.ok) {
-          out.push(`error: ${s.error}`);
-        } else {
-          for (const m of s.models) {
-            out.push(m.modelName);
-            for (const w of [m.fiveHour, m.weekly]) {
-              if (!w) continue;
-              out.push(`  ${w.label}`);
-              out.push(`    ${progressBar(w.remainingPercent, 24)} ${w.remainingPercent}%`);
-              out.push(`    reset in ${fmtDuration(w.endTimeMs - Date.now())}  (${new Date(w.endTimeMs).toISOString()})`);
-            }
-          }
-        }
-        out.push("─".repeat(32));
-        out.push(`Session tokens: ↑ ${t.input}  ↓ ${t.output}`);
-        if (s.ok) out.push(`fetched: ${fmtAge(s.fetchedAt)}`);
-        const text = out.join("\n");
-        api.ui.toast({
-          variant: s.ok ? "info" : "error",
-          message: text
-        });
-        if (api.ui.dialog.open) {
-          api.ui.dialog.replace({
-            size: "large",
-            onClose: () => api.ui.dialog.clear(),
-            get children() {
-              return (() => {
-                var _el$40 = _$createElement("box");
-                _$setProp(_el$40, "flexDirection", "column");
-                _$setProp(_el$40, "paddingLeft", 1);
-                _$setProp(_el$40, "paddingRight", 1);
-                _$insert(_el$40, _$createComponent(For, {
-                  get each() {
-                    return text.split("\n");
-                  },
-                  children: line => (() => {
-                    var _el$41 = _$createElement("text");
-                    _$insert(_el$41, line);
-                    _$effect(_$p => _$setProp(_el$41, "fg", api.theme.current.text, _$p));
-                    return _el$41;
-                  })()
-                }));
-                return _el$40;
-              })();
-            }
-          });
-        }
-      }
-    }]
-  });
-};
-const pluginModule = {
+export default Plugin.define({
   id: "@kvanton/opencode-minimax-quota",
-  tui
-};
-export default pluginModule;
+  setup(context) {
+    const theme = context.theme;
+    const [snapshot, setSnapshot] = createSignal(EMPTY);
+    const [loading, setLoading] = createSignal(false);
+    const refresh = async () => {
+      if (loading()) return;
+      setLoading(true);
+      try {
+        setSnapshot(await fetchQuota());
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    // SessionInfo.tokens already aggregates the whole session — no message walk needed.
+    const tokensFor = sessionID => {
+      const t = sessionID ? context.data.session.get(sessionID)?.tokens : undefined;
+      if (!t) return ZERO_TOKENS;
+      return {
+        input: t.input + t.cache.read + t.cache.write,
+        output: t.output
+      };
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), CACHE_MS);
+
+    // shortcut: the host applies `session.usage.updated` to its session cache
+    // itself, so no explicit sync() — add `context.data.session.sync(id)` on
+    // that event if the token counts ever look stale.
+
+    const unregisterSidebar = context.ui.slot({
+      append: "sidebar.content",
+      render: ({
+        sessionID
+      }) => {
+        const tokens = tokensFor(sessionID);
+        const s = snapshot();
+        return (() => {
+          var _el$0 = _$createElement("box"),
+            _el$1 = _$createElement("text"),
+            _el$10 = _$createElement("b");
+          _$insertNode(_el$0, _el$1);
+          _$setProp(_el$0, "flexDirection", "column");
+          _$setProp(_el$0, "paddingLeft", 1);
+          _$setProp(_el$0, "paddingRight", 1);
+          _$setProp(_el$0, "gap", 0);
+          _$insertNode(_el$1, _el$10);
+          _$insertNode(_el$10, _$createTextNode(`MiniMax Quota`));
+          _$insert(_el$0, _$createComponent(Show, {
+            get when() {
+              return s.ok;
+            },
+            get fallback() {
+              return (() => {
+                var _el$22 = _$createElement("box"),
+                  _el$23 = _$createElement("text");
+                _$insertNode(_el$22, _el$23);
+                _$setProp(_el$22, "flexDirection", "column");
+                _$insert(_el$23, () => s.error ?? "failed");
+                _$insert(_el$22, _$createComponent(Show, {
+                  get when() {
+                    return s.fetchedAt > 0;
+                  },
+                  get children() {
+                    var _el$24 = _$createElement("text"),
+                      _el$25 = _$createTextNode(`tried `);
+                    _$insertNode(_el$24, _el$25);
+                    _$insert(_el$24, () => fmtAge(s.fetchedAt), null);
+                    _$effect(_$p => _$setProp(_el$24, "fg", theme.text.muted, _$p));
+                    return _el$24;
+                  }
+                }), null);
+                _$effect(_$p => _$setProp(_el$23, "fg", theme.text.feedback.error.base, _$p));
+                return _el$22;
+              })();
+            },
+            get children() {
+              return [_$createComponent(For, {
+                get each() {
+                  return s.models;
+                },
+                children: model => (() => {
+                  var _el$26 = _$createElement("box");
+                  _$setProp(_el$26, "flexDirection", "column");
+                  _$setProp(_el$26, "gap", 0);
+                  _$insert(_el$26, _$createComponent(Show, {
+                    get when() {
+                      return model.fiveHour;
+                    },
+                    children: w => renderWindowBlock(theme, "5h", w())
+                  }), null);
+                  _$insert(_el$26, _$createComponent(Show, {
+                    get when() {
+                      return _$memo(() => !!model.fiveHour)() && model.weekly;
+                    },
+                    get children() {
+                      var _el$27 = _$createElement("box");
+                      _$setProp(_el$27, "height", 1);
+                      return _el$27;
+                    }
+                  }), null);
+                  _$insert(_el$26, _$createComponent(Show, {
+                    get when() {
+                      return model.weekly;
+                    },
+                    children: w => renderWindowBlock(theme, "7d", w())
+                  }), null);
+                  return _el$26;
+                })()
+              }), (() => {
+                var _el$12 = _$createElement("box");
+                _$setProp(_el$12, "height", 1);
+                return _el$12;
+              })(), (() => {
+                var _el$13 = _$createElement("box"),
+                  _el$14 = _$createElement("text"),
+                  _el$15 = _$createElement("b"),
+                  _el$17 = _$createElement("text"),
+                  _el$18 = _$createTextNode(`↑ `),
+                  _el$19 = _$createTextNode(` ↓ `);
+                _$insertNode(_el$13, _el$14);
+                _$insertNode(_el$13, _el$17);
+                _$setProp(_el$13, "flexDirection", "column");
+                _$setProp(_el$13, "gap", 0);
+                _$insertNode(_el$14, _el$15);
+                _$insertNode(_el$15, _$createTextNode(`Session tokens`));
+                _$insertNode(_el$17, _el$18);
+                _$insertNode(_el$17, _el$19);
+                _$insert(_el$17, () => fmtTokens(tokens.input), _el$19);
+                _$insert(_el$17, () => fmtTokens(tokens.output), null);
+                _$effect(_p$ => {
+                  var _v$4 = theme.text.muted,
+                    _v$5 = theme.text.base;
+                  _v$4 !== _p$.e && (_p$.e = _$setProp(_el$14, "fg", _v$4, _p$.e));
+                  _v$5 !== _p$.t && (_p$.t = _$setProp(_el$17, "fg", _v$5, _p$.t));
+                  return _p$;
+                }, {
+                  e: undefined,
+                  t: undefined
+                });
+                return _el$13;
+              })(), (() => {
+                var _el$20 = _$createElement("text"),
+                  _el$21 = _$createTextNode(`updated `);
+                _$insertNode(_el$20, _el$21);
+                _$insert(_el$20, () => fmtAge(s.fetchedAt), null);
+                _$effect(_$p => _$setProp(_el$20, "fg", theme.text.muted, _$p));
+                return _el$20;
+              })()];
+            }
+          }), null);
+          _$effect(_$p => _$setProp(_el$1, "fg", theme.text.base, _$p));
+          return _el$0;
+        })();
+      }
+    });
+    const unregisterFooter = context.ui.slot({
+      append: "prompt.footer.status",
+      render: input => {
+        const tokens = tokensFor(input.sessionID);
+        const line = compactLine(theme, snapshot());
+        return (() => {
+          var _el$28 = _$createElement("box"),
+            _el$29 = _$createElement("text"),
+            _el$30 = _$createTextNode(`↑`),
+            _el$31 = _$createTextNode(` ↓`),
+            _el$32 = _$createElement("text");
+          _$insertNode(_el$28, _el$29);
+          _$insertNode(_el$28, _el$32);
+          _$setProp(_el$28, "flexDirection", "row");
+          _$setProp(_el$28, "gap", 2);
+          _$insertNode(_el$29, _el$30);
+          _$insertNode(_el$29, _el$31);
+          _$insert(_el$29, () => fmtTokens(tokens.input), _el$31);
+          _$insert(_el$29, () => fmtTokens(tokens.output), null);
+          _$insert(_el$32, () => line.text);
+          _$effect(_p$ => {
+            var _v$6 = theme.text.muted,
+              _v$7 = line.color;
+            _v$6 !== _p$.e && (_p$.e = _$setProp(_el$29, "fg", _v$6, _p$.e));
+            _v$7 !== _p$.t && (_p$.t = _$setProp(_el$32, "fg", _v$7, _p$.t));
+            return _p$;
+          }, {
+            e: undefined,
+            t: undefined
+          });
+          return _el$28;
+        })();
+      }
+    });
+    context.keymap.layer(() => ({
+      mode: "global",
+      commands: [{
+        id: "minimax-quota.show",
+        title: "MiniMax quota",
+        description: "Show MiniMax coding plan quota (refresh + detail)",
+        group: "MiniMax",
+        palette: true,
+        slash: {
+          name: "quota-m"
+        },
+        async run() {
+          await refresh();
+          const route = context.ui.router.current();
+          const s = snapshot();
+          const body = detailBody(s, tokensFor(route.type === "session" ? route.sessionID : undefined));
+          context.ui.toast.show({
+            variant: s.ok ? "info" : "error",
+            message: body
+          });
+          context.ui.dialog.set({
+            size: "large",
+            centered: true
+          });
+          context.ui.dialog.show(() => (() => {
+            var _el$33 = _$createElement("box");
+            _$setProp(_el$33, "flexDirection", "column");
+            _$setProp(_el$33, "paddingLeft", 1);
+            _$setProp(_el$33, "paddingRight", 1);
+            _$insert(_el$33, _$createComponent(For, {
+              get each() {
+                return body.split("\n");
+              },
+              children: line => (() => {
+                var _el$34 = _$createElement("text");
+                _$insert(_el$34, line);
+                _$effect(_$p => _$setProp(_el$34, "fg", theme.text.base, _$p));
+                return _el$34;
+              })()
+            }));
+            return _el$33;
+          })(), () => context.ui.dialog.clear());
+        }
+      }]
+    }));
+    return () => {
+      clearInterval(timer);
+      unregisterSidebar();
+      unregisterFooter();
+    };
+  }
+});
