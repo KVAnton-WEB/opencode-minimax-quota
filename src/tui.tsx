@@ -3,10 +3,9 @@ import { Plugin } from "@opencode/plugin/tui";
 import { Show, For, createSignal } from "solid-js";
 import { fetchQuota, type Snapshot, type QuotaWindow } from "./quota.js";
 import { fmtAge, fmtDuration, fmtTokens, progressBar } from "./format.js";
+import { CACHE_MS, backoffDelay } from "./poll.js";
 
-const CACHE_MS = 60_000;
 const TICK_MS = 30_000;
-const MAX_BACKOFF_MS = 10 * 60_000;
 
 type Theme = Plugin.Context["theme"];
 
@@ -86,6 +85,8 @@ export default Plugin.define({
     const [detail, setDetail] = createSignal<string[]>([]);
 
     let stopped = false;
+    let disposed = false;
+    let failures = 0;
     let delay = CACHE_MS;
     let lastFetch = Date.now();
     let pending: Promise<Snapshot> | undefined;
@@ -99,11 +100,15 @@ export default Plugin.define({
           setQuota(s);
           setError(undefined);
           stopped = false;
+          failures = 0;
           delay = CACHE_MS;
         } else {
           setError(s.error);
           if (s.fatal) stopped = true;
-          else delay = Math.min(delay * 2, MAX_BACKOFF_MS);
+          else {
+            failures++;
+            delay = backoffDelay(failures);
+          }
         }
         return s;
       });
@@ -132,6 +137,8 @@ export default Plugin.define({
       if (!stopped && t - lastFetch >= delay) {
         await refresh().catch(() => undefined);
       }
+      // Teardown мог прийти во время запроса — тогда таймер больше не перевзводим.
+      if (disposed) return;
       timer = setTimeout(tick, TICK_MS);
     };
 
@@ -241,6 +248,7 @@ export default Plugin.define({
     }));
 
     return () => {
+      disposed = true;
       clearTimeout(timer);
       unregisterSidebar();
       unregisterFooter();

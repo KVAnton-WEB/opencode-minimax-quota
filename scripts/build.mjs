@@ -6,7 +6,7 @@ import * as babel from "@babel/core";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
-const sources = ["src/tui.tsx", "src/quota.ts", "src/format.ts"];
+const sources = ["src/tui.tsx", "src/quota.ts", "src/format.ts", "src/poll.ts"];
 const outDir = resolve(root, "dist");
 
 await mkdir(outDir, { recursive: true });

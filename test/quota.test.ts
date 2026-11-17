@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { fetchQuota, parseQuota } from "../src/quota.ts"
+import { fetchQuota, isFatalApiCode, parseQuota } from "../src/quota.ts"
 
 // Live shape of https://www.minimax.io/v1/token_plan/remains (captured 2026-11-16).
 const response = {
@@ -43,6 +43,22 @@ test("parseQuota reports an API error", () => {
   assert.equal(snapshot.ok, false)
   assert.equal(snapshot.error, "invalid api key")
   assert.equal(snapshot.fatal, true)
+})
+
+test("parseQuota treats a transient API error as retryable", () => {
+  const snapshot = parseQuota({ base_resp: { status_code: 1002, status_msg: "rate limit" } })
+  assert.equal(snapshot.ok, false)
+  assert.equal(snapshot.error, "rate limit")
+  assert.equal(snapshot.fatal, false)
+})
+
+test("isFatalApiCode marks only an invalid key as fatal", () => {
+  assert.equal(isFatalApiCode(1004), true)
+  assert.equal(isFatalApiCode("1004"), true)
+  assert.equal(isFatalApiCode(1002), false)
+  assert.equal(isFatalApiCode(1013), false)
+  assert.equal(isFatalApiCode(1039), false)
+  assert.equal(isFatalApiCode(undefined), false)
 })
 
 test("parseQuota reports an unexpected response shape", () => {
@@ -114,21 +130,15 @@ test("fetchQuota marks 401 as fatal and 500 as retryable", async () => {
 })
 
 test("fetchQuota reports a network error as retryable", async () => {
-  const realError = console.error
-  console.error = () => {}
-  try {
-    const snapshot = await withKey("test-key", () =>
-      withFetch(
-        async () => {
-          throw new Error("boom")
-        },
-        () => fetchQuota(),
-      ),
-    )
-    assert.equal(snapshot.ok, false)
-    assert.equal(snapshot.error, "boom")
-    assert.equal(snapshot.fatal, undefined)
-  } finally {
-    console.error = realError
-  }
+  const snapshot = await withKey("test-key", () =>
+    withFetch(
+      async () => {
+        throw new Error("boom")
+      },
+      () => fetchQuota(),
+    ),
+  )
+  assert.equal(snapshot.ok, false)
+  assert.equal(snapshot.error, "boom")
+  assert.equal(snapshot.fatal, undefined)
 })

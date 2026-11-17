@@ -1,6 +1,15 @@
 const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains"
 const PREFERRED_MODEL = "general"
 
+/**
+ * `base_resp.status_code` MiniMax: 1004 — неверный ключ (постоянная ошибка,
+ * повтор не поможет). Остальные коды транзиентные — 1002 rate limit, 1013
+ * internal error, 1039 TPM limit — их надо повторять с backoff.
+ */
+export function isFatalApiCode(code: unknown): boolean {
+  return Number(code) === 1004
+}
+
 export type QuotaWindow = {
   label: string
   remainingPercent: number
@@ -44,13 +53,13 @@ function buildWindow(prefix: "current_interval" | "current_weekly", entry: any):
 export function parseQuota(json: any): Snapshot {
   const baseResp = json?.base_resp
   if (baseResp && baseResp.status_code !== undefined && baseResp.status_code !== 0) {
-    // Ответ самого API: повтор с тем же ключом даст тот же ответ.
+    // Повтор с тем же ключом поможет только для транзиентных кодов (rate limit и т.п.).
     return {
       ok: false,
       fetchedAt: Date.now(),
       models: [],
       error: baseResp.status_msg || `code ${baseResp.status_code}`,
-      fatal: true,
+      fatal: isFatalApiCode(baseResp.status_code),
     }
   }
   const list = json?.model_remains ?? json?.data ?? json?.result
@@ -93,7 +102,6 @@ export async function fetchQuota(): Promise<Snapshot> {
     }
     return parseQuota(await res.json())
   } catch (e) {
-    console.error("[minimax-quota] fetch failed:", e)
     return { ok: false, fetchedAt: Date.now(), models: [], error: String((e as Error)?.message ?? e) }
   }
 }

@@ -64,8 +64,10 @@ cache, so the plugin adds `cache.read` + `cache.write` to it, and adds
 
 The last successful snapshot is kept: a network failure shows the error next
 to the still-valid quota instead of wiping the panel. Retries back off from
-1 min to 10 min; an auth failure (no key, 401/403, API-level error) stops
-polling entirely until `/quota-m` is run again.
+1 min to 10 min. Polling stops entirely (until `/quota-m` is run again) only
+where a retry cannot help: no API key, HTTP 401/403, or MiniMax API error
+1004 (invalid key). Transient API errors (1002 rate limit, 1013 internal
+error, 1039 TPM limit) are retried with the same backoff.
 
 
 shortcut: a slot `render` runs **once and untracked** — the host calls it

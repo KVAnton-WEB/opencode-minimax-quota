@@ -1,3 +1,9 @@
+/**
+ * `base_resp.status_code` MiniMax: 1004 — неверный ключ (постоянная ошибка,
+ * повтор не поможет). Остальные коды транзиентные — 1002 rate limit, 1013
+ * internal error, 1039 TPM limit — их надо повторять с backoff.
+ */
+export declare function isFatalApiCode(code: unknown): boolean;
 export type QuotaWindow = {
     label: string;
     remainingPercent: number;
