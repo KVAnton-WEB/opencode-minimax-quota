@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { parseQuota } from "../src/quota.ts"
+import { fetchQuota, parseQuota } from "../src/quota.ts"
 
 // Live shape of https://www.minimax.io/v1/token_plan/remains (captured 2026-11-16).
 const response = {
@@ -42,16 +42,93 @@ test("parseQuota reports an API error", () => {
   const snapshot = parseQuota({ base_resp: { status_code: 1004, status_msg: "invalid api key" } })
   assert.equal(snapshot.ok, false)
   assert.equal(snapshot.error, "invalid api key")
+  assert.equal(snapshot.fatal, true)
 })
 
 test("parseQuota reports an unexpected response shape", () => {
   const snapshot = parseQuota({ model_remains: {} })
   assert.equal(snapshot.ok, false)
   assert.equal(snapshot.error, "unexpected response shape")
+  assert.equal(snapshot.fatal, undefined)
 })
 
 test("parseQuota reports a response without quota windows", () => {
   const snapshot = parseQuota({ base_resp: { status_code: 0 }, model_remains: [{ model_name: "general" }] })
   assert.equal(snapshot.ok, false)
   assert.equal(snapshot.error, "no quota windows in response")
+})
+
+async function withFetch<T>(impl: typeof fetch, run: () => Promise<T>): Promise<T> {
+  const real = globalThis.fetch
+  globalThis.fetch = impl
+  try {
+    return await run()
+  } finally {
+    globalThis.fetch = real
+  }
+}
+
+function withKey<T>(value: string | undefined, run: () => Promise<T>): Promise<T> {
+  const real = process.env.MINIMAX_CODING_PLAN_API_KEY
+  if (value === undefined) delete process.env.MINIMAX_CODING_PLAN_API_KEY
+  else process.env.MINIMAX_CODING_PLAN_API_KEY = value
+  return run().finally(() => {
+    if (real === undefined) delete process.env.MINIMAX_CODING_PLAN_API_KEY
+    else process.env.MINIMAX_CODING_PLAN_API_KEY = real
+  })
+}
+
+test("fetchQuota reports a missing API key as fatal", async () => {
+  const snapshot = await withKey(undefined, () => fetchQuota())
+  assert.equal(snapshot.ok, false)
+  assert.equal(snapshot.error, "MINIMAX_CODING_PLAN_API_KEY not set")
+  assert.equal(snapshot.fatal, true)
+})
+
+test("fetchQuota reads a successful response", async () => {
+  const snapshot = await withKey("test-key", () =>
+    withFetch(
+      async () => new Response(JSON.stringify(response), { status: 200 }),
+      () => fetchQuota(),
+    ),
+  )
+  assert.equal(snapshot.ok, true)
+  assert.equal(snapshot.models[0].fiveHour?.remainingPercent, 34)
+  assert.equal(snapshot.fatal, undefined)
+})
+
+test("fetchQuota marks 401 as fatal and 500 as retryable", async () => {
+  const unauthorized = await withKey("test-key", () =>
+    withFetch(async () => new Response("{}", { status: 401 }), () => fetchQuota()),
+  )
+  assert.equal(unauthorized.ok, false)
+  assert.equal(unauthorized.error, "HTTP 401")
+  assert.equal(unauthorized.fatal, true)
+
+  const serverError = await withKey("test-key", () =>
+    withFetch(async () => new Response("{}", { status: 500 }), () => fetchQuota()),
+  )
+  assert.equal(serverError.ok, false)
+  assert.equal(serverError.error, "HTTP 500")
+  assert.equal(serverError.fatal, false)
+})
+
+test("fetchQuota reports a network error as retryable", async () => {
+  const realError = console.error
+  console.error = () => {}
+  try {
+    const snapshot = await withKey("test-key", () =>
+      withFetch(
+        async () => {
+          throw new Error("boom")
+        },
+        () => fetchQuota(),
+      ),
+    )
+    assert.equal(snapshot.ok, false)
+    assert.equal(snapshot.error, "boom")
+    assert.equal(snapshot.fatal, undefined)
+  } finally {
+    console.error = realError
+  }
 })

@@ -15,6 +15,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "check:dist": "node scripts/build.mjs && git diff --exit-code -- dist",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\""

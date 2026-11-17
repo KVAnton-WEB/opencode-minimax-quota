@@ -1,11 +1,5 @@
-export const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
-export const PREFERRED_MODEL = "general";
-export const EMPTY = {
-  ok: false,
-  fetchedAt: 0,
-  models: [],
-  error: "loading…"
-};
+const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
+const PREFERRED_MODEL = "general";
 function num(x) {
   if (typeof x === "number" && Number.isFinite(x)) return x;
   if (typeof x === "string") {
@@ -26,15 +20,21 @@ function buildWindow(prefix, entry) {
 export function parseQuota(json) {
   const baseResp = json?.base_resp;
   if (baseResp && baseResp.status_code !== undefined && baseResp.status_code !== 0) {
+    // Ответ самого API: повтор с тем же ключом даст тот же ответ.
     return {
-      ...EMPTY,
-      error: baseResp.status_msg || `code ${baseResp.status_code}`
+      ok: false,
+      fetchedAt: Date.now(),
+      models: [],
+      error: baseResp.status_msg || `code ${baseResp.status_code}`,
+      fatal: true
     };
   }
   const list = json?.model_remains ?? json?.data ?? json?.result;
   if (!Array.isArray(list)) {
     return {
-      ...EMPTY,
+      ok: false,
+      fetchedAt: Date.now(),
+      models: [],
       error: "unexpected response shape"
     };
   }
@@ -47,7 +47,9 @@ export function parseQuota(json) {
   const models = preferred ? [preferred] : all.slice(0, 1);
   if (!models.length) {
     return {
-      ...EMPTY,
+      ok: false,
+      fetchedAt: Date.now(),
+      models: [],
       error: "no quota windows in response"
     };
   }
@@ -59,10 +61,15 @@ export function parseQuota(json) {
 }
 export async function fetchQuota() {
   const key = process.env.MINIMAX_CODING_PLAN_API_KEY;
-  if (!key) return {
-    ...EMPTY,
-    error: "MINIMAX_CODING_PLAN_API_KEY not set"
-  };
+  if (!key) {
+    return {
+      ok: false,
+      fetchedAt: Date.now(),
+      models: [],
+      error: "MINIMAX_CODING_PLAN_API_KEY not set",
+      fatal: true
+    };
+  }
   try {
     const res = await fetch(ENDPOINT, {
       headers: {
@@ -71,14 +78,22 @@ export async function fetchQuota() {
       },
       signal: AbortSignal.timeout(10_000)
     });
-    if (!res.ok) return {
-      ...EMPTY,
-      error: `HTTP ${res.status}`
-    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        fetchedAt: Date.now(),
+        models: [],
+        error: `HTTP ${res.status}`,
+        fatal: res.status === 401 || res.status === 403
+      };
+    }
     return parseQuota(await res.json());
   } catch (e) {
+    console.error("[minimax-quota] fetch failed:", e);
     return {
-      ...EMPTY,
+      ok: false,
+      fetchedAt: Date.now(),
+      models: [],
       error: String(e?.message ?? e)
     };
   }

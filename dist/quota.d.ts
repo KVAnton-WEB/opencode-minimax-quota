@@ -1,21 +1,20 @@
-export declare const ENDPOINT = "https://www.minimax.io/v1/token_plan/remains";
-export declare const PREFERRED_MODEL = "general";
-export type Window = {
+export type QuotaWindow = {
     label: string;
     remainingPercent: number;
     endTimeMs: number;
 };
 export type ModelQuota = {
     modelName: string;
-    fiveHour: Window | null;
-    weekly: Window | null;
+    fiveHour: QuotaWindow | null;
+    weekly: QuotaWindow | null;
 };
 export type Snapshot = {
     ok: boolean;
     fetchedAt: number;
     models: ModelQuota[];
     error?: string;
+    /** Повтор не поможет (нет ключа, ключ невалиден, доступ запрещён) — опрос надо прекратить. */
+    fatal?: boolean;
 };
-export declare const EMPTY: Snapshot;
 export declare function parseQuota(json: any): Snapshot;
 export declare function fetchQuota(): Promise<Snapshot>;

@@ -1,9 +1,12 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui";
 import { Show, For, createSignal } from "solid-js";
-import { EMPTY, fetchQuota, type Snapshot, type Window } from "./quota.js";
+import { fetchQuota, type Snapshot, type QuotaWindow } from "./quota.js";
+import { fmtAge, fmtDuration, fmtTokens, progressBar } from "./format.js";
 
 const CACHE_MS = 60_000;
+const TICK_MS = 30_000;
+const MAX_BACKOFF_MS = 10 * 60_000;
 
 type Theme = Plugin.Context["theme"];
 
@@ -14,56 +17,29 @@ type TokenStats = {
 
 const ZERO_TOKENS: TokenStats = { input: 0, output: 0 };
 
-function fmtDuration(ms: number): string {
-  if (ms <= 0) return "now";
-  const sec = Math.floor(ms / 1000);
-  const days = Math.floor(sec / 86400);
-  const hours = Math.floor((sec % 86400) / 3600);
-  const mins = Math.floor((sec % 3600) / 60);
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${mins}m`;
-  return `${mins}m`;
-}
-
-function fmtAge(ts: number): string {
-  if (!ts) return "—";
-  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
-  return `${Math.floor(sec / 3600)}h ago`;
-}
-
 function quotaColor(theme: Theme, p: number) {
   if (p >= 50) return theme.text.feedback.success.base;
   if (p >= 20) return theme.text.feedback.warning.base;
   return theme.text.feedback.error.base;
 }
 
-function progressBar(p: number, width = 16): string {
-  const filled = Math.max(0, Math.min(width, Math.round((p / 100) * width)));
-  return "█".repeat(filled) + "░".repeat(width - filled);
-}
-
-function compactLine(theme: Theme, s: Snapshot): { text: string; color: ReturnType<typeof quotaColor> } {
-  if (!s.ok) return { text: `quota: ${s.error ?? "n/a"}`, color: theme.text.feedback.error.base };
-  const model = s.models[0];
+function compactLine(theme: Theme, q: Snapshot | null, err: string | undefined) {
+  if (!q) return { text: `quota: ${err ?? "loading…"}`, color: theme.text.feedback.error.base };
+  const model = q.models[0];
   const w = model?.fiveHour ?? model?.weekly;
   if (!w) return { text: "quota: ?", color: theme.text.feedback.warning.base };
-  return { text: `quota ${w.remainingPercent}%`, color: quotaColor(theme, w.remainingPercent) };
+  // Данные могут быть устаревшими после ошибки сети — подсвечиваем предупреждением.
+  const text = `quota ${w.remainingPercent}%`;
+  if (err) return { text, color: theme.text.feedback.warning.base };
+  return { text, color: quotaColor(theme, w.remainingPercent) };
 }
 
-function fmtTokens(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
-  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
-}
-
-function renderWindowBlock(theme: Theme, label: string, w: Window) {
+function renderWindowBlock(theme: Theme, label: string, w: QuotaWindow, now: number) {
+  const reset = w.endTimeMs ? `reset in ${fmtDuration(w.endTimeMs - now)}` : "reset time unknown";
   return (
     <box flexDirection="column" gap={0}>
       <text fg={theme.text.muted}>
-        <b>{label}</b> (reset in <span style={{ fg: theme.text.base }}>{fmtDuration(w.endTimeMs - Date.now())}</span>)
+        <b>{label}</b> (<span style={{ fg: theme.text.base }}>{reset}</span>)
       </text>
       <text fg={quotaColor(theme, w.remainingPercent)}>
         {progressBar(w.remainingPercent)} {w.remainingPercent}%
@@ -72,25 +48,30 @@ function renderWindowBlock(theme: Theme, label: string, w: Window) {
   );
 }
 
-function detailBody(s: Snapshot, t: TokenStats): string {
+function detailBody(q: Snapshot | null, err: string | undefined, t: TokenStats, now: number): string[] {
   const out: string[] = ["MiniMax Coding Plan", "─".repeat(32)];
-  if (!s.ok) {
-    out.push(`error: ${s.error}`);
+  if (!q) {
+    out.push(`error: ${err ?? "loading…"}`);
   } else {
-    for (const m of s.models) {
+    for (const m of q.models) {
       out.push(m.modelName);
       for (const w of [m.fiveHour, m.weekly]) {
         if (!w) continue;
         out.push(`  ${w.label}`);
         out.push(`    ${progressBar(w.remainingPercent, 24)} ${w.remainingPercent}%`);
-        out.push(`    reset in ${fmtDuration(w.endTimeMs - Date.now())}  (${new Date(w.endTimeMs).toISOString()})`);
+        out.push(
+          w.endTimeMs
+            ? `    reset in ${fmtDuration(w.endTimeMs - now)}  (${new Date(w.endTimeMs).toISOString()})`
+            : "    reset time unknown",
+        );
       }
     }
   }
+  if (q && err) out.push(`last error: ${err}`);
   out.push("─".repeat(32));
   out.push(`Session tokens: ↑ ${t.input}  ↓ ${t.output}`);
-  if (s.ok) out.push(`fetched: ${fmtAge(s.fetchedAt)}`);
-  return out.join("\n");
+  if (q) out.push(`fetched: ${fmtAge(q.fetchedAt, now)}`);
+  return out;
 }
 
 export default Plugin.define({
@@ -98,28 +79,64 @@ export default Plugin.define({
 
   setup(context) {
     const theme = context.theme;
-    const [snapshot, setSnapshot] = createSignal<Snapshot>(EMPTY);
+    // Последний успешный снапшот живёт отдельно от ошибки: сетевой сбой не должен стирать квоту.
+    const [quota, setQuota] = createSignal<Snapshot | null>(null);
+    const [error, setError] = createSignal<string | undefined>(undefined);
+    const [now, setNow] = createSignal(Date.now());
+    const [detail, setDetail] = createSignal<string[]>([]);
 
-    let loading = false;
-    const refresh = async () => {
-      if (loading) return;
-      loading = true;
+    let stopped = false;
+    let delay = CACHE_MS;
+    let lastFetch = Date.now();
+    let pending: Promise<Snapshot> | undefined;
+
+    const refresh = async (): Promise<Snapshot> => {
+      // Параллельный вызов ждёт уже идущий запрос, а не возвращает старые данные.
+      if (pending) return pending;
+      lastFetch = Date.now();
+      const p = fetchQuota().then((s) => {
+        if (s.ok) {
+          setQuota(s);
+          setError(undefined);
+          stopped = false;
+          delay = CACHE_MS;
+        } else {
+          setError(s.error);
+          if (s.fatal) stopped = true;
+          else delay = Math.min(delay * 2, MAX_BACKOFF_MS);
+        }
+        return s;
+      });
+      pending = p;
       try {
-        setSnapshot(await fetchQuota());
+        return await p;
       } finally {
-        loading = false;
+        if (pending === p) pending = undefined;
       }
     };
 
-    // SessionInfo.tokens already aggregates the whole session — no message walk needed.
+    // SessionInfo.tokens агрегирует всю сессию; input не включает cache, reasoning отдельно.
     const tokensFor = (sessionID: string | undefined): TokenStats => {
       const t = sessionID ? context.data.session.get(sessionID)?.tokens : undefined;
       if (!t) return ZERO_TOKENS;
-      return { input: t.input + t.cache.read + t.cache.write, output: t.output };
+      return {
+        input: t.input + t.cache.read + t.cache.write,
+        output: t.output + t.reasoning,
+      };
+    };
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      const t = Date.now();
+      setNow(t);
+      if (!stopped && t - lastFetch >= delay) {
+        await refresh().catch(() => undefined);
+      }
+      timer = setTimeout(tick, TICK_MS);
     };
 
     void refresh();
-    const timer = setInterval(() => void refresh(), CACHE_MS);
+    timer = setTimeout(tick, TICK_MS);
 
     // shortcut: the host applies `session.usage.updated` to its session cache
     // itself, so no explicit sync() — add `context.data.session.sync(id)` on
@@ -131,7 +148,6 @@ export default Plugin.define({
     const unregisterSidebar = context.ui.slot({
       append: "sidebar.content",
       render: (props) => {
-        const quota = () => snapshot();
         const tokens = () => tokensFor(props.sessionID);
         return (
           <box flexDirection="column" paddingLeft={1} paddingRight={1} gap={0}>
@@ -139,37 +155,35 @@ export default Plugin.define({
               <b>MiniMax Quota</b>
             </text>
             <Show
-              when={quota().ok}
-              fallback={
-                <box flexDirection="column">
-                  <text fg={theme.text.feedback.error.base}>{quota().error ?? "failed"}</text>
-                  <Show when={quota().fetchedAt > 0}>
-                    <text fg={theme.text.muted}>tried {fmtAge(quota().fetchedAt)}</text>
-                  </Show>
-                </box>
-              }
+              when={quota()}
+              fallback={<text fg={theme.text.feedback.error.base}>{error() ?? "loading…"}</text>}
             >
-              <For each={quota().models}>
-                {(model) => (
+              {(q) => (
+                <box flexDirection="column" gap={0}>
+                  <For each={q().models}>
+                    {(model) => (
+                      <box flexDirection="column" gap={0}>
+                        <Show when={model.fiveHour}>{(w) => renderWindowBlock(theme, "5h", w(), now())}</Show>
+                        <Show when={model.fiveHour && model.weekly}>
+                          <box height={1} />
+                        </Show>
+                        <Show when={model.weekly}>{(w) => renderWindowBlock(theme, "7d", w(), now())}</Show>
+                      </box>
+                    )}
+                  </For>
+                  <box height={1} />
                   <box flexDirection="column" gap={0}>
-                    <Show when={model.fiveHour}>{(w) => renderWindowBlock(theme, "5h", w())}</Show>
-                    <Show when={model.fiveHour && model.weekly}>
-                      <box height={1} />
-                    </Show>
-                    <Show when={model.weekly}>{(w) => renderWindowBlock(theme, "7d", w())}</Show>
+                    <text fg={theme.text.muted}>
+                      <b>Session tokens</b>
+                    </text>
+                    <text fg={theme.text.base}>
+                      ↑ {fmtTokens(tokens().input)}  ↓ {fmtTokens(tokens().output)}
+                    </text>
                   </box>
-                )}
-              </For>
-              <box height={1} />
-              <box flexDirection="column" gap={0}>
-                <text fg={theme.text.muted}>
-                  <b>Session tokens</b>
-                </text>
-                <text fg={theme.text.base}>
-                  ↑ {fmtTokens(tokens().input)}  ↓ {fmtTokens(tokens().output)}
-                </text>
-              </box>
-              <text fg={theme.text.muted}>updated {fmtAge(quota().fetchedAt)}</text>
+                  <text fg={theme.text.muted}>updated {fmtAge(q().fetchedAt, now())}</text>
+                  <Show when={error()}>{(e) => <text fg={theme.text.feedback.warning.base}>{e()}</text>}</Show>
+                </box>
+              )}
             </Show>
           </box>
         );
@@ -180,7 +194,7 @@ export default Plugin.define({
       append: "prompt.footer.status",
       render: (props) => {
         const tokens = () => tokensFor(props.sessionID);
-        const line = () => compactLine(theme, snapshot());
+        const line = () => compactLine(theme, quota(), error());
         return (
           <box flexDirection="row" gap={2}>
             <text fg={theme.text.muted}>
@@ -203,34 +217,31 @@ export default Plugin.define({
           palette: true,
           slash: { name: "quota-m" },
           async run() {
-            await refresh();
             const route = context.ui.router.current();
-            const s = snapshot();
-            const body = detailBody(s, tokensFor(route.type === "session" ? route.sessionID : undefined));
+            const sessionID = route.type === "session" ? route.sessionID : undefined;
+            // Диалог открывается сразу по кэшу, свежие данные подставляются ниже.
+            setDetail(detailBody(quota(), error(), tokensFor(sessionID), Date.now()));
+            context.ui.dialog.show(() => (
+              <box flexDirection="column" paddingLeft={1} paddingRight={1}>
+                <For each={detail()}>{(line) => <text fg={theme.text.base}>{line}</text>}</For>
+              </box>
+            ));
+            // `show()` resets the dialog to medium size, so the size has to be
+            // applied after it.
+            context.ui.dialog.set({ size: "large", centered: true });
+            const s = await refresh();
+            setDetail(detailBody(s.ok ? s : quota(), error(), tokensFor(sessionID), Date.now()));
             context.ui.toast.show({
               variant: s.ok ? "info" : "error",
               message: s.ok ? "MiniMax quota refreshed" : `MiniMax quota: ${s.error}`,
             });
-            context.ui.dialog.show(
-              () => (
-                <box flexDirection="column" paddingLeft={1} paddingRight={1}>
-                  <For each={body.split("\n")}>
-                    {(line) => <text fg={theme.text.base}>{line}</text>}
-                  </For>
-                </box>
-              ),
-              () => context.ui.dialog.clear(),
-            );
-            // `show()` resets the dialog to medium size, so the size has to be
-            // applied after it.
-            context.ui.dialog.set({ size: "large", centered: true });
           },
         },
       ],
     }));
 
     return () => {
-      clearInterval(timer);
+      clearTimeout(timer);
       unregisterSidebar();
       unregisterFooter();
     };

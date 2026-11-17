@@ -1,11 +1,12 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import * as babel from "@babel/core";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
-const sources = ["src/tui.tsx", "src/quota.ts"];
+const sources = ["src/tui.tsx", "src/quota.ts", "src/format.ts"];
 const outDir = resolve(root, "dist");
 
 await mkdir(outDir, { recursive: true });
@@ -33,26 +34,11 @@ for (const source of sources) {
   console.log("Built:", outFile);
 }
 
-try {
-  const tsc = await import("typescript");
-  const program = tsc.default.createProgram({
-    rootNames: sources.map((source) => resolve(root, source)),
-    options: {
-      target: tsc.default.ScriptTarget.ES2022,
-      module: tsc.default.ModuleKind.ESNext,
-      jsx: tsc.default.JsxEmit.Preserve,
-      jsxImportSource: "@opentui/solid",
-      outDir,
-      declaration: true,
-      emitDeclarationOnly: true,
-      esModuleInterop: true,
-      skipLibCheck: true,
-      strict: true,
-      rootDir: resolve(root, "src"),
-    },
-  });
-  program.emit();
-  console.log("Types:", resolve(outDir, "tui.d.ts"));
-} catch (e) {
-  console.warn("DTS emit skipped:", e.message);
-}
+// tsc CLI: ненулевой код возврата при ошибках типов, в отличие от program.emit().
+const tsc = resolve(root, "node_modules/typescript/bin/tsc");
+const checked = spawnSync(process.execPath, [tsc, "-p", "tsconfig.build.json"], {
+  cwd: root,
+  stdio: "inherit",
+});
+if (checked.status !== 0) process.exit(checked.status ?? 1);
+console.log("Types:", resolve(outDir, "tui.d.ts"));

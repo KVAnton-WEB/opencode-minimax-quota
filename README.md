@@ -30,9 +30,14 @@ skipped without a warning in V2.0.28, which is why the shim above is used.
 
 ```bash
 npm install
-npm run build
+npm run build      # babel → dist/*.js, tsc → dist/*.d.ts (падает при ошибках типов)
 npm test
+npm run check:dist # сборка + проверка, что dist в git совпадает с src
 ```
+
+`dist/` лежит в репозитории (его нужно рядом с плагином), поэтому после правки
+`src/` обязательно пересобери и закоммить `dist/` — иначе пользователь получит
+старую сборку. `npm run check:dist` это проверяет.
 
 ## What it shows
 
@@ -42,9 +47,26 @@ npm test
   (input ↑ / output ↓).
 - **Compact line** (`prompt.footer.status`): `↑N ↓M  quota N%` badge
   colored by remaining percent through the theme's
-  `success` / `warning` / `error` feedback tokens.
+  `success` / `warning` / `error` feedback tokens. The footer slot
+  has no session outside a session, so the counters show `0` there.
 - **`/quota-m`** slash command: detailed quota snapshot + session
-  tokens in a toast / dialog.
+  tokens in a toast / dialog. The dialog opens immediately with the
+  cached snapshot and updates itself when the refresh finishes, so a
+  slow network never leaves the UI hanging.
+
+### Token counters
+
+`SessionInfo.tokens` counts every token once: `input` already excludes the
+cache, so the plugin adds `cache.read` + `cache.write` to it, and adds
+`reasoning` to `output` (MiniMax bills reasoning tokens as output).
+
+### Errors
+
+The last successful snapshot is kept: a network failure shows the error next
+to the still-valid quota instead of wiping the panel. Retries back off from
+1 min to 10 min; an auth failure (no key, 401/403, API-level error) stops
+polling entirely until `/quota-m` is run again.
+
 
 shortcut: a slot `render` runs **once and untracked** — the host calls it
 through Solid's `createComponent`, which drops the tracking context. A
