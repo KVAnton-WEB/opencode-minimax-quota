@@ -110,7 +110,7 @@ function detailBody(q, err, t, now) {
   return out;
 }
 export default Plugin.define({
-  id: "@kvanton/opencode-minimax-quota",
+  id: "@antonkw/opencode-minimax-quota",
   setup(context) {
     const theme = context.theme;
     // Последний успешный снапшот живёт отдельно от ошибки: сетевой сбой не должен стирать квоту.

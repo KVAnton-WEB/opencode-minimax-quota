@@ -74,7 +74,7 @@ function detailBody(q: Snapshot | null, err: string | undefined, t: TokenStats, 
 }
 
 export default Plugin.define({
-  id: "@kvanton/opencode-minimax-quota",
+  id: "@antonkw/opencode-minimax-quota",
 
   setup(context) {
     const theme = context.theme;
