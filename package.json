@@ -1,8 +1,19 @@
 {
-  "name": "@kvanton/opencode-minimax-quota",
+  "name": "@antonkw/opencode-minimax-quota",
   "version": "0.2.0",
   "type": "module",
   "description": "MiniMax coding plan quota in OpenCode TUI sidebar + status line",
+  "license": "MIT",
+  "author": "KVAnton-WEB <kvanton.web@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KVAnton-WEB/opencode-minimax-quota.git"
+  },
+  "keywords": ["opencode", "opencode-plugin", "minimax", "quota", "tui"],
+  "files": ["dist"],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/tui.js",
   "exports": {
     "./tui": {

@@ -1,25 +1,43 @@
-# @kvanton/opencode-minimax-quota
+# @antonkw/opencode-minimax-quota
 
 OpenCode TUI plugin showing MiniMax (coding plan) quota in sidebar and
 compact status line, plus `/quota-m` slash command for detail view.
 
+**OpenCode V2 only** — the V1 plugin API is not supported.
+
 ## Install
+
+```bash
+opencode plugin add @antonkw/opencode-minimax-quota
+```
+
+The plugin is TUI-only, so it is configured in `cli.json`
+(`~/.config/opencode/cli.json`), not in `opencode.json`. To add it manually:
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": ["@antonkw/opencode-minimax-quota"]
+}
+```
+
+Requires `MINIMAX_CODING_PLAN_API_KEY` in the environment where OpenCode
+is launched.
+
+### From source
 
 OpenCode V2 discovers plugins under the global config directory. Create a
 one-line shim that re-exports the build:
 
 ```bash
 # <global-config>/plugins/<id>/  — same directory your other plugins live in
-mkdir -p ~/.opencode/plugins/minimax-quota
+mkdir -p ~/.config/opencode/plugins/minimax-quota
 echo 'export { default } from "/absolute/path/to/opencode-minimax-quota/dist/tui.js"' \
-  > ~/.opencode/plugins/minimax-quota/tui.js
+  > ~/.config/opencode/plugins/minimax-quota/tui.js
 ```
 
 The whole `dist/` directory has to stay where it is — `dist/tui.js` imports
 `./quota.js` next to it.
-
-Requires `MINIMAX_CODING_PLAN_API_KEY` in the environment where OpenCode
-is launched.
 
 shortcut: `cli.json` -> `plugins` accepts a package name, a directory or a
 `file://` path, but the target must look like a plugin: `tui.ts`/`index.ts` or a
@@ -122,3 +140,7 @@ Docs that helped build this plugin:
 - **`@opencode/plugin/tui` type declarations** — `node_modules/@opencode/plugin/dist/tui/*.d.ts`
   is the source of truth for `Context`, `SlotMap`, `Data`, `UI` and `Keymap`.
   Read them when the guides are silent.
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
