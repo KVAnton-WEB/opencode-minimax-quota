@@ -5,6 +5,20 @@ compact status line, plus `/quota-m` slash command for detail view.
 
 **OpenCode V2 only** — the V1 plugin API is not supported.
 
+## Screenshots
+
+Sidebar:
+
+![Sidebar](https://raw.githubusercontent.com/KVAnton-WEB/opencode-minimax-quota/main/docs/sidebar.png)
+
+Status line:
+
+![Status line](https://raw.githubusercontent.com/KVAnton-WEB/opencode-minimax-quota/main/docs/footer.png)
+
+`/quota-m` dialog:
+
+![/quota-m dialog](https://raw.githubusercontent.com/KVAnton-WEB/opencode-minimax-quota/main/docs/dialog.png)
+
 ## Install
 
 ```bash
@@ -48,14 +62,12 @@ skipped without a warning in V2.0.28, which is why the shim above is used.
 
 ```bash
 npm install
-npm run build      # babel → dist/*.js, tsc → dist/*.d.ts (падает при ошибках типов)
+npm run build       # babel → dist/*.js, tsc → dist/*.d.ts (fails on type errors)
 npm test
-npm run check:dist # сборка + проверка, что dist в git совпадает с src
+npm run check:dist  # rebuild and verify the committed dist/ matches src/
 ```
 
-`dist/` лежит в репозитории (его нужно рядом с плагином), поэтому после правки
-`src/` обязательно пересобери и закоммить `dist/` — иначе пользователь получит
-старую сборку. `npm run check:dist` это проверяет.
+`dist/` is committed: rebuild and commit it after changing `src/`, otherwise users get a stale build.
 
 ## What it shows
 
@@ -97,33 +109,8 @@ read into a tracked effect.
 
 ## API
 
-Endpoint: `https://www.minimax.io/v1/token_plan/remains`
-Auth: `Authorization: Bearer $MINIMAX_CODING_PLAN_API_KEY`
-
-Response shape:
-
-```json
-{
-  "base_resp": { "status_code": 0, "status_msg": "success" },
-  "model_remains": [
-    {
-      "model_name": "general",
-      "current_interval_status": 1,
-      "current_interval_remaining_percent": 34,
-      "current_interval_total_count": 0,
-      "current_interval_usage_count": 0,
-      "start_time": 1794814612292,
-      "end_time": 1794832612292,
-      "current_weekly_status": 1,
-      "current_weekly_remaining_percent": 65,
-      "current_weekly_total_count": 0,
-      "current_weekly_usage_count": 0,
-      "weekly_start_time": 1794564095976,
-      "weekly_end_time": 1795168895976
-    }
-  ]
-}
-```
+Reads `https://www.minimax.io/v1/token_plan/remains` with
+`Authorization: Bearer $MINIMAX_CODING_PLAN_API_KEY`. Nothing else leaves the machine.
 
 ## References
 
